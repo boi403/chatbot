@@ -78,6 +78,13 @@
       "when": 1796311659819,
       "tag": "0010_hotel_reservations",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796400000000,
+      "tag": "0011_hotel_pms_number",
+      "breakpoints": true
     }
   ]
 }

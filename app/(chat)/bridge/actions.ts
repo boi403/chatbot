@@ -22,7 +22,11 @@ import {
   setAutomationEnabled,
   updateWhatsAppAccount,
 } from "@/lib/bridge/queries";
-import { decideReservation } from "@/lib/bridge/reservations";
+import { pmsNumberSchema } from "@/lib/bridge/reservation-rules";
+import {
+  decideReservation,
+  setPmsReservationNumber,
+} from "@/lib/bridge/reservations";
 import {
   automationActionSchema,
   automationConditionsSchema,
@@ -320,6 +324,7 @@ export async function decideReservationAction(input: {
   code: string;
   decision: "confirm" | "decline" | "cancel";
   message?: string;
+  pmsNumber?: string;
 }) {
   return await run(async () => {
     const project = await requireOwner(input.projectId);
@@ -329,6 +334,7 @@ export async function decideReservationAction(input: {
         code: z.string().trim().min(3).max(20),
         decision: z.enum(["confirm", "decline", "cancel"]),
         message: z.string().max(1000).optional(),
+        pmsNumber: pmsNumberSchema.optional(),
       })
       .parse(input);
     const result = await decideReservation({
@@ -337,7 +343,29 @@ export async function decideReservationAction(input: {
       decision: data.decision,
       actor: `user:${session?.user?.id ?? "?"}`,
       message: data.message,
+      pmsNumber: data.pmsNumber,
     });
     return { notified: result.notified, notifyError: result.notifyError };
+  });
+}
+
+export async function setPmsReservationNumberAction(input: {
+  projectId: string;
+  code: string;
+  pmsNumber: string;
+}) {
+  return await run(async () => {
+    const project = await requireOwner(input.projectId);
+    const data = z
+      .object({
+        code: z.string().trim().min(3).max(20),
+        pmsNumber: pmsNumberSchema,
+      })
+      .parse(input);
+    await setPmsReservationNumber({
+      projectId: project.id,
+      code: data.code,
+      pmsNumber: data.pmsNumber,
+    });
   });
 }

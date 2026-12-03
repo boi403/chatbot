@@ -197,15 +197,21 @@ cliente ──WhatsApp──▶ IA coleta dados ─▶ pedido "pendente" ─▶ 
    (o modelo não consegue trocá-lo). Limite de 3 pedidos pendentes por número.
 3. A IA **não confirma reserva** (não conhece a disponibilidade). A recepção decide em
    **Reservas do hotel** no painel, ou pela API:
-   - **Confirmar e enviar código**: status `confirmada`, emite `custom.reserva.criada` e manda o
-     código ao hóspede com as instruções do totem (mais uma mensagem opcional, ex.: forma de pagamento).
+   - **Confirmar e enviar código**: antes, a recepção lança a reserva no sistema do hotel (Newhotel)
+     e digita o **nº da reserva** no campo da linha (o botão só libera com ele). Status `confirmada`,
+     emite `custom.reserva.criada` e manda o código ao hóspede com as instruções do totem (mais uma
+     mensagem opcional, ex.: forma de pagamento).
+   - **Salvar nº** (reserva já confirmada): corrige o nº do sistema do hotel e emite
+     `custom.reserva.atualizada`. Sem esse nº, o totem manda o hóspede para a recepção.
    - **Recusar**: avisa o hóspede (sem código).
    - **Cancelar**: emite `custom.reserva.cancelada` e avisa o hóspede.
    A troca de status é atômica: dois cliques simultâneos não geram dois eventos.
 
 Eventos: `custom.reserva.pedido` (pedido novo, para avisar a equipe via n8n),
-`custom.reserva.criada`, `custom.reserva.cancelada`. Payload de `reserva.criada`:
-`{codigo, origem:"chatbot", nome, telefone, email, checkin, checkout, adultos, criancas, tipoQuarto, observacoes}`.
+`custom.reserva.criada`, `custom.reserva.atualizada`, `custom.reserva.cancelada`. Payload de
+`reserva.criada`/`atualizada`:
+`{codigo, origem:"chatbot", nome, telefone, email, checkin, checkout, adultos, criancas, tipoQuarto, observacoes, reservaPms}`
+(`reservaPms` = nº da reserva no sistema do hotel; o robô do totem procura a reserva por ele).
 
 API (escopo `reservations`):
 
@@ -213,7 +219,8 @@ API (escopo `reservations`):
 | --- | --- |
 | GET | `/api/bridge/v1/reservations?status=pendente,confirmada&desde=<ISO>` |
 | GET | `/api/bridge/v1/reservations/:codigo` |
-| POST | `/api/bridge/v1/reservations/:codigo` `{decision:"confirm"|"decline"|"cancel", message?, notifyGuest?}` |
+| POST | `/api/bridge/v1/reservations/:codigo` `{decision:"confirm"|"decline"|"cancel", message?, notifyGuest?, reservaPms?}` |
+| PATCH | `/api/bridge/v1/reservations/:codigo` `{reservaPms}` (pendente ou confirmada) |
 
 Ligação com o Hotel Bridge (use os dois juntos):
 - **Sincronização (recomendado)**: crie uma API key com escopo `reservations` e configure no Hotel

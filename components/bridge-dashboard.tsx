@@ -17,6 +17,7 @@ import {
   deleteWhatsAppAccountAction,
   revokeAgentAction,
   revokeApiKeyAction,
+  setPmsReservationNumberAction,
   toggleAutomationAction,
   updateWhatsAppAccountAction,
 } from "@/app/(chat)/bridge/actions";
@@ -391,7 +392,7 @@ export function BridgeDashboard({
                 {data.reservations.map((r) => (
                   <ReservationRow
                     key={r.id}
-                    onDecide={(decision, message) =>
+                    onDecide={(decision, message, pmsNumber) =>
                       call(
                         () =>
                           decideReservationAction({
@@ -399,6 +400,7 @@ export function BridgeDashboard({
                             code: r.code,
                             decision,
                             message,
+                            pmsNumber,
                           }),
                         (d) => {
                           if (d && !d.notified) {
@@ -412,6 +414,18 @@ export function BridgeDashboard({
                           : decision === "decline"
                             ? "Pedido recusado"
                             : "Reserva cancelada"
+                      )
+                    }
+                    onSavePms={(pmsNumber) =>
+                      call(
+                        () =>
+                          setPmsReservationNumberAction({
+                            projectId,
+                            code: r.code,
+                            pmsNumber,
+                          }),
+                        undefined,
+                        "Nº da reserva salvo"
                       )
                     }
                     pending={pending}
@@ -1028,16 +1042,21 @@ const brDate = (iso: string) => iso.split("-").reverse().join("/");
 function ReservationRow({
   reservation: r,
   onDecide,
+  onSavePms,
   pending,
 }: {
   reservation: HotelReservation;
   onDecide: (
     decision: "confirm" | "decline" | "cancel",
-    message?: string
+    message?: string,
+    pmsNumber?: string
   ) => void;
+  onSavePms: (pmsNumber: string) => void;
   pending: boolean;
 }) {
   const [message, setMessage] = useState("");
+  const [pms, setPms] = useState(r.pmsReservationNumber ?? "");
+  const pmsValid = /^[A-Za-z0-9-]{1,20}$/.test(pms.trim());
   const isPending = r.status === "pendente";
   // Duplo clique em vez de window.confirm: o segundo clique confirma a ação destrutiva.
   const [armed, setArmed] = useState<"decline" | "cancel" | null>(null);
@@ -1064,6 +1083,36 @@ function ReservationRow({
         {r.guestEmail ? ` · ${r.guestEmail}` : ""}
       </div>
       {r.notes && <div className="text-xs">Obs.: {r.notes}</div>}
+      <div className="flex flex-wrap items-center gap-2">
+        <Input
+          className="w-56"
+          inputMode="numeric"
+          maxLength={20}
+          onChange={(e) => setPms(e.target.value)}
+          placeholder="Nº da reserva no Newhotel"
+          value={pms}
+        />
+        {!isPending && pms.trim() !== (r.pmsReservationNumber ?? "") && (
+          <Button
+            disabled={pending || !pmsValid}
+            onClick={() => onSavePms(pms.trim())}
+            size="sm"
+            variant="outline"
+          >
+            Salvar nº
+          </Button>
+        )}
+        {!(isPending || r.pmsReservationNumber) && (
+          <span className="text-destructive text-xs">
+            Sem nº do Newhotel: o totem vai mandar o hóspede para a recepção.
+          </span>
+        )}
+      </div>
+      {isPending && (
+        <div className="text-muted-foreground text-xs">
+          Lance a reserva no Newhotel, digite o nº acima e confirme.
+        </div>
+      )}
       <Input
         maxLength={1000}
         onChange={(e) => setMessage(e.target.value)}
@@ -1077,8 +1126,10 @@ function ReservationRow({
       <div className="flex flex-wrap gap-2">
         {isPending && (
           <Button
-            disabled={pending}
-            onClick={() => onDecide("confirm", message || undefined)}
+            disabled={pending || !pmsValid}
+            onClick={() =>
+              onDecide("confirm", message || undefined, pms.trim())
+            }
             size="sm"
           >
             Confirmar e enviar código

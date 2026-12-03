@@ -5,10 +5,12 @@ import {
   parseBody,
   requireApiKey,
 } from "@/lib/bridge/http";
+import { pmsNumberSchema } from "@/lib/bridge/reservation-rules";
 import {
   decideReservation,
   getReservationByCode,
   ReservationError,
+  setPmsReservationNumber,
 } from "@/lib/bridge/reservations";
 
 type Params = { params: Promise<{ code: string }> };
@@ -28,6 +30,8 @@ const schema = z.object({
   /** Texto extra enviado ao hóspede (ex.: instruções, motivo). */
   message: z.string().max(1000).optional(),
   notifyGuest: z.boolean().default(true),
+  /** Nº da reserva no sistema do hotel (Newhotel), gravado ao confirmar. */
+  reservaPms: pmsNumberSchema.optional(),
 });
 
 /**
@@ -46,16 +50,40 @@ export const POST = handler(async (request: Request, { params }: Params) => {
       actor: `api:${key.id}`,
       message: body.message,
       notifyGuest: body.notifyGuest,
+      pmsNumber: body.reservaPms,
     });
     return Response.json(result);
   } catch (error) {
-    if (error instanceof ReservationError) {
-      throw new BridgeHttpError(
-        error.code === "not_found" ? 404 : 409,
-        error.code,
-        error.message
-      );
-    }
-    throw error;
+    throw toHttpError(error);
   }
 });
+
+const patchSchema = z.object({ reservaPms: pmsNumberSchema });
+
+/** Grava/corrige o nº da reserva no sistema do hotel (pendente ou confirmada). */
+export const PATCH = handler(async (request: Request, { params }: Params) => {
+  const { project } = await requireApiKey(request, "reservations");
+  const { code } = await params;
+  const body = await parseBody(request, patchSchema);
+  try {
+    const reservation = await setPmsReservationNumber({
+      projectId: project.id,
+      code,
+      pmsNumber: body.reservaPms,
+    });
+    return Response.json({ reservation });
+  } catch (error) {
+    throw toHttpError(error);
+  }
+});
+
+function toHttpError(error: unknown) {
+  if (error instanceof ReservationError) {
+    return new BridgeHttpError(
+      error.code === "not_found" ? 404 : 409,
+      error.code,
+      error.message
+    );
+  }
+  return error;
+}

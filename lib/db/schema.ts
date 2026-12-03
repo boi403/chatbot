@@ -523,6 +523,11 @@ export const hotelReservation = pgTable(
     children: integer("children").notNull().default(0),
     roomType: varchar("roomType", { length: 60 }),
     notes: text("notes"),
+    /**
+     * Número da reserva no sistema do hotel (PMS, ex.: "Reserva Nº" do Newhotel), digitado pela
+     * recepção. O robô do Hotel Bridge usa esse número para achar a reserva no check-in.
+     */
+    pmsReservationNumber: varchar("pmsReservationNumber", { length: 20 }),
     /** Quem decidiu: "user:<id>" (painel) ou "api:<keyId>". */
     decidedBy: varchar("decidedBy", { length: 128 }),
     decidedAt: timestamp("decidedAt"),

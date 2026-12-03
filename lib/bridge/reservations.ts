@@ -21,6 +21,7 @@ import {
   declineMessage,
   generateReservationCode,
   MAX_PENDING_PER_CONVERSATION,
+  pmsNumberSchema,
   type ReservationRequest,
   reservationRequestSchema,
   toBridgeEventData,
@@ -168,8 +169,14 @@ export async function decideReservation(input: {
   actor: string;
   message?: string;
   notifyGuest?: boolean;
+  /** Nº da reserva no sistema do hotel (só vale ao confirmar). */
+  pmsNumber?: string;
 }) {
   const rule = TRANSITIONS[input.decision];
+  const pms =
+    input.decision === "confirm" && input.pmsNumber
+      ? pmsNumberSchema.parse(input.pmsNumber)
+      : undefined;
   const [row] = await db
     .update(hotelReservation)
     .set({
@@ -177,6 +184,7 @@ export async function decideReservation(input: {
       decidedBy: input.actor,
       decidedAt: new Date(),
       updatedAt: new Date(),
+      ...(pms ? { pmsReservationNumber: pms } : {}),
     })
     .where(
       and(
@@ -253,6 +261,47 @@ async function afterDecision(
     }
   }
   return { reservation: row, notified, notifyError };
+}
+
+/**
+ * Grava/corrige o nº da reserva no sistema do hotel. Se a reserva já estiver confirmada, emite
+ * custom.reserva.atualizada para o Hotel Bridge (a sincronização também pega pelo updatedAt).
+ */
+export async function setPmsReservationNumber(input: {
+  projectId: string;
+  code: string;
+  pmsNumber: string;
+}) {
+  const pms = pmsNumberSchema.parse(input.pmsNumber);
+  const [row] = await db
+    .update(hotelReservation)
+    .set({ pmsReservationNumber: pms, updatedAt: new Date() })
+    .where(
+      and(
+        eq(hotelReservation.projectId, input.projectId),
+        eq(hotelReservation.code, input.code.trim().toUpperCase()),
+        inArray(hotelReservation.status, ["pendente", "confirmada"])
+      )
+    )
+    .returning();
+  if (!row) {
+    const current = await getReservationByCode(input.projectId, input.code);
+    if (!current) {
+      throw new ReservationError("not_found", "Reserva não encontrada");
+    }
+    throw new ReservationError(
+      "invalid_state",
+      `Reserva está "${current.status}"; o número não pode mais ser alterado.`
+    );
+  }
+  if (row.status === "confirmada") {
+    await emitBridgeEvent(
+      row.projectId,
+      "custom.reserva.atualizada",
+      toBridgeEventData(row)
+    );
+  }
+  return row;
 }
 
 /* ---------------------------- Ferramentas da IA ---------------------------- */

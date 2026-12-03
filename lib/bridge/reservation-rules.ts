@@ -102,8 +102,16 @@ export function toBridgeEventData(r: HotelReservation) {
     criancas: r.children,
     tipoQuarto: r.roomType,
     observacoes: r.notes,
+    /** Nº da reserva no sistema do hotel (Newhotel); o robô do totem procura por ele. */
+    reservaPms: r.pmsReservationNumber,
   };
 }
+
+/** Nº da reserva no sistema do hotel, digitado pela recepção. */
+export const pmsNumberSchema = z
+  .string()
+  .trim()
+  .regex(/^[A-Za-z0-9-]{1,20}$/, "Use só números/letras (até 20)");
 
 export function formatDateBR(iso: string) {
   const [y, m, d] = iso.split("-");
