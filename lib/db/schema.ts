@@ -2,11 +2,14 @@ import type { InferSelectModel } from "drizzle-orm";
 import {
   boolean,
   foreignKey,
+  index,
+  integer,
   json,
   pgTable,
   primaryKey,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
   varchar,
 } from "drizzle-orm/pg-core";
@@ -168,3 +171,305 @@ export const stream = pgTable(
 );
 
 export type Stream = InferSelectModel<typeof stream>;
+
+/* -------------------------------------------------------------------------- */
+/*                                   BRIDGE                                   */
+/*  Hub multi-projeto: projetos externos (API key), agentes em computadores,  */
+/*  contas WhatsApp, automações e webhooks de saída.                          */
+/* -------------------------------------------------------------------------- */
+
+export const bridgeProject = pgTable(
+  "BridgeProject",
+  {
+    id: uuid("id").primaryKey().notNull().defaultRandom(),
+    userId: uuid("userId")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    name: varchar("name", { length: 100 }).notNull(),
+    description: text("description"),
+    createdAt: timestamp("createdAt").notNull().defaultNow(),
+  },
+  (table) => ({
+    userIdx: index("BridgeProject_userId_idx").on(table.userId),
+  })
+);
+
+export type BridgeProject = InferSelectModel<typeof bridgeProject>;
+
+export const bridgeApiKey = pgTable(
+  "BridgeApiKey",
+  {
+    id: uuid("id").primaryKey().notNull().defaultRandom(),
+    projectId: uuid("projectId")
+      .notNull()
+      .references(() => bridgeProject.id, { onDelete: "cascade" }),
+    name: varchar("name", { length: 100 }).notNull(),
+    keyPrefix: varchar("keyPrefix", { length: 16 }).notNull(),
+    keyHash: varchar("keyHash", { length: 64 }).notNull(),
+    scopes: json("scopes").$type<string[]>().notNull(),
+    lastUsedAt: timestamp("lastUsedAt"),
+    revokedAt: timestamp("revokedAt"),
+    createdAt: timestamp("createdAt").notNull().defaultNow(),
+  },
+  (table) => ({
+    hashIdx: uniqueIndex("BridgeApiKey_keyHash_idx").on(table.keyHash),
+  })
+);
+
+export type BridgeApiKey = InferSelectModel<typeof bridgeApiKey>;
+
+export const bridgeWebhook = pgTable(
+  "BridgeWebhook",
+  {
+    id: uuid("id").primaryKey().notNull().defaultRandom(),
+    projectId: uuid("projectId")
+      .notNull()
+      .references(() => bridgeProject.id, { onDelete: "cascade" }),
+    url: text("url").notNull(),
+    secret: varchar("secret", { length: 128 }).notNull(),
+    events: json("events").$type<string[]>().notNull(),
+    active: boolean("active").notNull().default(true),
+    createdAt: timestamp("createdAt").notNull().defaultNow(),
+  },
+  (table) => ({
+    projectIdx: index("BridgeWebhook_projectId_idx").on(table.projectId),
+  })
+);
+
+export type BridgeWebhook = InferSelectModel<typeof bridgeWebhook>;
+
+export const bridgeAgent = pgTable(
+  "BridgeAgent",
+  {
+    id: uuid("id").primaryKey().notNull().defaultRandom(),
+    projectId: uuid("projectId")
+      .notNull()
+      .references(() => bridgeProject.id, { onDelete: "cascade" }),
+    name: varchar("name", { length: 100 }).notNull(),
+    tokenPrefix: varchar("tokenPrefix", { length: 16 }).notNull(),
+    tokenHash: varchar("tokenHash", { length: 64 }).notNull(),
+    hostname: varchar("hostname", { length: 255 }),
+    platform: varchar("platform", { length: 64 }),
+    capabilities: json("capabilities").$type<AgentCapabilities>(),
+    lastSeenAt: timestamp("lastSeenAt"),
+    revokedAt: timestamp("revokedAt"),
+    createdAt: timestamp("createdAt").notNull().defaultNow(),
+  },
+  (table) => ({
+    hashIdx: uniqueIndex("BridgeAgent_tokenHash_idx").on(table.tokenHash),
+    projectIdx: index("BridgeAgent_projectId_idx").on(table.projectId),
+  })
+);
+
+export type AgentCapabilities = {
+  jobTypes: string[];
+  commands?: string[];
+  workspaces?: string[];
+  version?: string;
+};
+
+export type BridgeAgent = InferSelectModel<typeof bridgeAgent>;
+
+export const agentJobStatus = [
+  "pending",
+  "running",
+  "succeeded",
+  "failed",
+  "cancelled",
+] as const;
+
+export const bridgeAgentJob = pgTable(
+  "BridgeAgentJob",
+  {
+    id: uuid("id").primaryKey().notNull().defaultRandom(),
+    agentId: uuid("agentId")
+      .notNull()
+      .references(() => bridgeAgent.id, { onDelete: "cascade" }),
+    type: varchar("type", { length: 64 }).notNull(),
+    payload: json("payload").notNull(),
+    status: varchar("status", { enum: agentJobStatus })
+      .notNull()
+      .default("pending"),
+    result: json("result"),
+    error: text("error"),
+    requestedBy: varchar("requestedBy", { length: 128 }).notNull(),
+    createdAt: timestamp("createdAt").notNull().defaultNow(),
+    startedAt: timestamp("startedAt"),
+    finishedAt: timestamp("finishedAt"),
+  },
+  (table) => ({
+    queueIdx: index("BridgeAgentJob_agent_status_idx").on(
+      table.agentId,
+      table.status,
+      table.createdAt
+    ),
+  })
+);
+
+export type BridgeAgentJob = InferSelectModel<typeof bridgeAgentJob>;
+
+export const whatsappAccount = pgTable(
+  "WhatsAppAccount",
+  {
+    id: uuid("id").primaryKey().notNull().defaultRandom(),
+    projectId: uuid("projectId")
+      .notNull()
+      .references(() => bridgeProject.id, { onDelete: "cascade" }),
+    name: varchar("name", { length: 100 }).notNull(),
+    provider: varchar("provider", { enum: ["cloud", "evolution"] }).notNull(),
+    /** Config não-secreta (phoneNumberId, baseUrl, instance, ...) */
+    config: json("config").$type<Record<string, string>>().notNull(),
+    /** Credenciais criptografadas (AES-256-GCM) com BRIDGE_ENCRYPTION_KEY */
+    encryptedSecrets: text("encryptedSecrets").notNull(),
+    /** Token usado no GET de verificação do webhook (Meta) */
+    verifyToken: varchar("verifyToken", { length: 64 }).notNull(),
+    aiAutoReply: boolean("aiAutoReply").notNull().default(false),
+    aiSystemPrompt: text("aiSystemPrompt"),
+    active: boolean("active").notNull().default(true),
+    createdAt: timestamp("createdAt").notNull().defaultNow(),
+  },
+  (table) => ({
+    projectIdx: index("WhatsAppAccount_projectId_idx").on(table.projectId),
+  })
+);
+
+export type WhatsAppAccount = InferSelectModel<typeof whatsappAccount>;
+
+export const whatsappConversation = pgTable(
+  "WhatsAppConversation",
+  {
+    id: uuid("id").primaryKey().notNull().defaultRandom(),
+    accountId: uuid("accountId")
+      .notNull()
+      .references(() => whatsappAccount.id, { onDelete: "cascade" }),
+    contactPhone: varchar("contactPhone", { length: 32 }).notNull(),
+    contactName: varchar("contactName", { length: 255 }),
+    /** false = atendimento humano assumiu (handoff) */
+    aiEnabled: boolean("aiEnabled").notNull().default(true),
+    lastMessageAt: timestamp("lastMessageAt").notNull().defaultNow(),
+    createdAt: timestamp("createdAt").notNull().defaultNow(),
+  },
+  (table) => ({
+    contactIdx: uniqueIndex("WhatsAppConversation_account_contact_idx").on(
+      table.accountId,
+      table.contactPhone
+    ),
+  })
+);
+
+export type WhatsAppConversation = InferSelectModel<
+  typeof whatsappConversation
+>;
+
+export const whatsappMessage = pgTable(
+  "WhatsAppMessage",
+  {
+    id: uuid("id").primaryKey().notNull().defaultRandom(),
+    conversationId: uuid("conversationId")
+      .notNull()
+      .references(() => whatsappConversation.id, { onDelete: "cascade" }),
+    direction: varchar("direction", { enum: ["in", "out"] }).notNull(),
+    type: varchar("type", { length: 32 }).notNull(),
+    text: text("text"),
+    providerMessageId: varchar("providerMessageId", { length: 255 }),
+    status: varchar("status", { length: 32 }),
+    /** "contact" | "ai" | "automation" | "api:<projectId>" | "user:<userId>" */
+    source: varchar("source", { length: 128 }).notNull(),
+    raw: json("raw"),
+    createdAt: timestamp("createdAt").notNull().defaultNow(),
+  },
+  (table) => ({
+    convIdx: index("WhatsAppMessage_conversation_createdAt_idx").on(
+      table.conversationId,
+      table.createdAt
+    ),
+    providerIdx: uniqueIndex("WhatsAppMessage_providerMessageId_idx").on(
+      table.providerMessageId
+    ),
+  })
+);
+
+export type WhatsAppMessage = InferSelectModel<typeof whatsappMessage>;
+
+export const automationTriggers = [
+  "whatsapp.message.received",
+  "bridge.event",
+] as const;
+
+export type AutomationTrigger = (typeof automationTriggers)[number];
+
+export type AutomationConditions = {
+  /** Todas as palavras precisam aparecer (case-insensitive). */
+  containsAll?: string[];
+  /** Pelo menos uma das palavras precisa aparecer. */
+  containsAny?: string[];
+  /** Regex (JS) aplicada no texto. */
+  regex?: string;
+  /** Lista de telefones permitidos (E.164 sem +). */
+  fromPhones?: string[];
+  /** Para bridge.event: nome do evento customizado. */
+  eventName?: string;
+  /** Restringe a uma conta de WhatsApp. */
+  accountId?: string;
+};
+
+export type AutomationAction =
+  | { type: "whatsapp.reply"; text: string }
+  | { type: "whatsapp.send"; accountId: string; to: string; text: string }
+  | { type: "ai.reply"; systemPrompt?: string }
+  | { type: "webhook.post"; url: string }
+  | {
+      type: "agent.job";
+      agentId: string;
+      jobType: string;
+      payload: Record<string, unknown>;
+    }
+  | { type: "conversation.handoff" };
+
+export const automation = pgTable(
+  "Automation",
+  {
+    id: uuid("id").primaryKey().notNull().defaultRandom(),
+    projectId: uuid("projectId")
+      .notNull()
+      .references(() => bridgeProject.id, { onDelete: "cascade" }),
+    name: varchar("name", { length: 100 }).notNull(),
+    enabled: boolean("enabled").notNull().default(true),
+    trigger: varchar("trigger", { enum: automationTriggers }).notNull(),
+    conditions: json("conditions").$type<AutomationConditions>().notNull(),
+    actions: json("actions").$type<AutomationAction[]>().notNull(),
+    /** Se true, para de avaliar outras automações após esta casar. */
+    stopOnMatch: boolean("stopOnMatch").notNull().default(true),
+    priority: integer("priority").notNull().default(100),
+    createdAt: timestamp("createdAt").notNull().defaultNow(),
+  },
+  (table) => ({
+    projectIdx: index("Automation_project_trigger_idx").on(
+      table.projectId,
+      table.trigger
+    ),
+  })
+);
+
+export type Automation = InferSelectModel<typeof automation>;
+
+export const bridgeEvent = pgTable(
+  "BridgeEvent",
+  {
+    id: uuid("id").primaryKey().notNull().defaultRandom(),
+    projectId: uuid("projectId")
+      .notNull()
+      .references(() => bridgeProject.id, { onDelete: "cascade" }),
+    type: varchar("type", { length: 128 }).notNull(),
+    payload: json("payload").notNull(),
+    createdAt: timestamp("createdAt").notNull().defaultNow(),
+  },
+  (table) => ({
+    projectIdx: index("BridgeEvent_project_createdAt_idx").on(
+      table.projectId,
+      table.createdAt
+    ),
+  })
+);
+
+export type BridgeEvent = InferSelectModel<typeof bridgeEvent>;

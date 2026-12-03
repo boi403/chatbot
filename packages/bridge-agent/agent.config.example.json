@@ -1,0 +1,42 @@
+{
+  "enabledJobs": [
+    "ping",
+    "run_command",
+    "write_files",
+    "read_file",
+    "list_files"
+  ],
+  "workspaces": {
+    "sandbox": "./workspace",
+    "site-hotel": "C:/projetos/site-hotel"
+  },
+  "commands": {
+    "git-status": {
+      "cmd": "git",
+      "args": ["status", "--short"],
+      "workspace": "site-hotel"
+    },
+    "git-pull": {
+      "cmd": "git",
+      "args": ["pull", "--ff-only"],
+      "workspace": "site-hotel",
+      "timeoutMs": 60000
+    },
+    "build": {
+      "cmd": "npm",
+      "args": ["run", "build"],
+      "workspace": "site-hotel",
+      "timeoutMs": 600000
+    },
+    "build-windows": {
+      "cmd": "cmd.exe",
+      "args": ["/d", "/c", "npm", "run", "build"],
+      "workspace": "site-hotel",
+      "timeoutMs": 600000
+    },
+    "pm2-list": { "cmd": "pm2", "args": ["jlist"] },
+    "disk": { "cmd": "df", "args": ["-h"] }
+  },
+  "maxOutputBytes": 64000,
+  "maxFileBytes": 500000
+}

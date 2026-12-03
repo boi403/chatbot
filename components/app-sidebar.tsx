@@ -117,6 +117,13 @@ export function AppSidebar({ user }: { user: User | undefined }) {
           </SidebarMenu>
         </SidebarHeader>
         <SidebarContent>
+          <Link
+            className="mx-2 mt-1 rounded-md px-2 py-1.5 text-muted-foreground text-sm hover:bg-muted hover:text-foreground"
+            href="/bridge"
+            onClick={() => setOpenMobile(false)}
+          >
+            Bridge · WhatsApp e automações
+          </Link>
           <SidebarHistory user={user} />
         </SidebarContent>
         <SidebarFooter>{user && <SidebarUserNav user={user} />}</SidebarFooter>

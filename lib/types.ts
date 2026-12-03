@@ -1,6 +1,7 @@
 import type { InferUITool, UIMessage } from "ai";
 import { z } from "zod";
 import type { ArtifactKind } from "@/components/artifact";
+import type { bridgeTools } from "./ai/tools/bridge";
 import type { createDocument } from "./ai/tools/create-document";
 import type { getWeather } from "./ai/tools/get-weather";
 import type { requestSuggestions } from "./ai/tools/request-suggestions";
@@ -22,7 +23,12 @@ type requestSuggestionsTool = InferUITool<
   ReturnType<typeof requestSuggestions>
 >;
 
-export type ChatTools = {
+type BridgeToolSet = ReturnType<typeof bridgeTools>;
+type BridgeUITools = {
+  [K in keyof BridgeToolSet]: InferUITool<BridgeToolSet[K]>;
+};
+
+export type ChatTools = BridgeUITools & {
   getWeather: weatherTool;
   createDocument: createDocumentTool;
   updateDocument: updateDocumentTool;

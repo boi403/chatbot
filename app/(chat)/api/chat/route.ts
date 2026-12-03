@@ -15,6 +15,7 @@ import { entitlementsByUserType } from "@/lib/ai/entitlements";
 import { allowedModelIds } from "@/lib/ai/models";
 import { type RequestHints, systemPrompt } from "@/lib/ai/prompts";
 import { getLanguageModel } from "@/lib/ai/providers";
+import { bridgeToolNames, bridgeTools } from "@/lib/ai/tools/bridge";
 import { createDocument } from "@/lib/ai/tools/create-document";
 import { getWeather } from "@/lib/ai/tools/get-weather";
 import { requestSuggestions } from "@/lib/ai/tools/request-suggestions";
@@ -155,9 +156,13 @@ export async function POST(request: Request) {
       execute: async ({ writer: dataStream }) => {
         const result = streamText({
           model: getLanguageModel(selectedChatModel),
-          system: systemPrompt({ selectedChatModel, requestHints }),
+          system: systemPrompt({
+            selectedChatModel,
+            requestHints,
+            bridgeEnabled: session.user.type === "regular",
+          }),
           messages: modelMessages,
-          stopWhen: stepCountIs(5),
+          stopWhen: stepCountIs(8),
           experimental_activeTools: isReasoningModel
             ? []
             : [
@@ -165,6 +170,7 @@ export async function POST(request: Request) {
                 "createDocument",
                 "updateDocument",
                 "requestSuggestions",
+                ...(session.user.type === "regular" ? bridgeToolNames : []),
               ],
           providerOptions: isReasoningModel
             ? {
@@ -178,6 +184,7 @@ export async function POST(request: Request) {
             createDocument: createDocument({ session, dataStream }),
             updateDocument: updateDocument({ session, dataStream }),
             requestSuggestions: requestSuggestions({ session, dataStream }),
+            ...bridgeTools({ session }),
           },
           experimental_telemetry: {
             isEnabled: isProductionEnvironment,

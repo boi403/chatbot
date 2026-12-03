@@ -1,0 +1,16 @@
+{
+  "name": "bridge-agent",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Agente que conecta um computador ao Bridge do chatbot",
+  "bin": {
+    "bridge-agent": "agent.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node agent.mjs"
+  }
+}

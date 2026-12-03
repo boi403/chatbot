@@ -17,6 +17,18 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
+  /*
+   * Bridge (API para outros projetos/agentes) e webhooks do WhatsApp usam
+   * autenticação própria (API key, token de agente, assinatura HMAC),
+   * então não passam pelo login de sessão.
+   */
+  if (
+    pathname.startsWith("/api/bridge/") ||
+    pathname.startsWith("/api/whatsapp/webhook/")
+  ) {
+    return NextResponse.next();
+  }
+
   const token = await getToken({
     req: request,
     secret: process.env.AUTH_SECRET,

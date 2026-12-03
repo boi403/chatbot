@@ -34,6 +34,13 @@
 - [Auth.js](https://authjs.dev)
   - Simple and secure authentication
 
+## Bridge: WhatsApp, automações e integração entre projetos
+
+Este fork adiciona um hub de automação: WhatsApp (Cloud API da Meta ou Evolution API) com
+respostas por IA e automações, API com chaves por projeto para outros sistemas, agentes que
+conectam computadores (Windows/Linux) e geração de código que pode ser gravada direto nos projetos.
+Painel em `/bridge`. Documentação completa: [docs/BRIDGE.md](docs/BRIDGE.md).
+
 ## Model Providers
 
 This template uses the [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) to access multiple AI models through a unified interface. The default model is [OpenAI](https://openai.com) GPT-4.1 Mini, with support for Anthropic, Google, and xAI models.
