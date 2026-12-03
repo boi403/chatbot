@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { Vote } from "@/lib/db/schema";
 import type { ChatMessage } from "@/lib/types";
 import { cn, sanitizeText } from "@/lib/utils";
+import { BridgeToolPart, isBridgeToolPart } from "./bridge-tool";
 import { useDataStream } from "./data-stream-provider";
 import { DocumentToolResult } from "./document";
 import { DocumentPreview } from "./document-preview";
@@ -340,6 +341,16 @@ const PurePreviewMessage = ({
                     )}
                   </ToolContent>
                 </Tool>
+              );
+            }
+
+            if (isBridgeToolPart(part)) {
+              return (
+                <BridgeToolPart
+                  addToolApprovalResponse={addToolApprovalResponse}
+                  key={part.toolCallId}
+                  part={part}
+                />
               );
             }
 
