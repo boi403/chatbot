@@ -40,6 +40,7 @@ Este fork adiciona um hub de automação: WhatsApp (Cloud API da Meta ou Evoluti
 respostas por IA e automações, API com chaves por projeto para outros sistemas, agentes que
 conectam computadores (Windows/Linux) e geração de código que pode ser gravada direto nos projetos.
 Painel em `/bridge`. Documentação completa: [docs/BRIDGE.md](docs/BRIDGE.md).
+Deploy em VPS (Docker + HTTPS automático): [docs/DEPLOY-VPS.md](docs/DEPLOY-VPS.md).
 
 ## Model Providers
 

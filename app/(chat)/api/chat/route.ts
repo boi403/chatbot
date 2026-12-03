@@ -7,7 +7,6 @@ import {
   stepCountIs,
   streamText,
 } from "ai";
-import { checkBotId } from "botid/server";
 import { after } from "next/server";
 import { createResumableStreamContext } from "resumable-stream";
 import { auth, type UserType } from "@/app/(auth)/auth";
@@ -20,6 +19,7 @@ import { createDocument } from "@/lib/ai/tools/create-document";
 import { getWeather } from "@/lib/ai/tools/get-weather";
 import { requestSuggestions } from "@/lib/ai/tools/request-suggestions";
 import { updateDocument } from "@/lib/ai/tools/update-document";
+import { isBotRequest } from "@/lib/bot-protection";
 import { isProductionEnvironment } from "@/lib/constants";
 import {
   createStreamId,
@@ -66,9 +66,9 @@ export async function POST(request: Request) {
     const { id, message, messages, selectedChatModel, selectedVisibilityType } =
       requestBody;
 
-    const [botResult, session] = await Promise.all([checkBotId(), auth()]);
+    const [isBot, session] = await Promise.all([isBotRequest(), auth()]);
 
-    if (botResult.isBot) {
+    if (isBot) {
       return new ChatbotError("unauthorized:chat").toResponse();
     }
 

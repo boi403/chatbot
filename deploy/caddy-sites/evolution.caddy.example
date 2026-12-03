@@ -1,0 +1,4 @@
+# Copiado para evolution.caddy pelo init-env.sh (com o domínio preenchido).
+EVOLUTION_DOMAIN_PLACEHOLDER {
+	reverse_proxy evolution:8080
+}

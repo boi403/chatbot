@@ -189,12 +189,10 @@ Proteções: caminhos relativos sem `..`, verificação de symlink para fora do 
 
 ## 9. Deploy
 
-- **Vercel**: funciona (o long-polling do agente usa ~20s por requisição, dentro de `maxDuration=30`).
-  Atenção ao custo de invocações com muitos agentes; ajuste o intervalo se necessário.
-- **VPS (recomendado para muitos agentes/WhatsApp)**: `pnpm build && pm2 start "pnpm start" --name chatbot`,
-  Nginx com SSL na frente (`proxy_read_timeout 60s`). O webhook do WhatsApp precisa de HTTPS público.
-
-Fluxo: código → git → servidor → `pnpm build` (roda migrações) → PM2 reload → Nginx → navegador.
+- **VPS (recomendado)**: guia completo em [DEPLOY-VPS.md](DEPLOY-VPS.md) (Docker Compose com
+  Caddy/HTTPS, Postgres, Redis, Evolution API opcional, backup e agente via systemd).
+- **Vercel**: também funciona; o long-polling do agente usa ~20s por requisição, dentro de
+  `maxDuration=30`. Com muitos agentes o custo de invocações cresce.
 
 ## 10. Limitações conhecidas / próximos passos
 

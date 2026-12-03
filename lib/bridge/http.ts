@@ -1,5 +1,6 @@
 import "server-only";
 
+import { unstable_rethrow } from "next/navigation";
 import { createClient } from "redis";
 import type { ZodTypeAny, z } from "zod";
 import type { BridgeAgent } from "@/lib/db/schema";
@@ -38,6 +39,8 @@ export function handler<Args extends unknown[]>(
     try {
       return await fn(...args);
     } catch (error) {
+      // Repassa sinais internos do Next (pré-renderização dinâmica, redirect, notFound).
+      unstable_rethrow(error);
       return jsonError(error);
     }
   };
