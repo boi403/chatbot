@@ -11,6 +11,7 @@ import {
   createProjectAction,
   createWebhookAction,
   createWhatsAppAccountAction,
+  decideReservationAction,
   deleteAutomationAction,
   deleteWebhookAction,
   deleteWhatsAppAccountAction,
@@ -39,6 +40,7 @@ import type {
   BridgeEvent,
   BridgeProject,
   BridgeWebhook,
+  HotelReservation,
   WhatsAppAccount,
 } from "@/lib/db/schema";
 
@@ -48,6 +50,7 @@ const SCOPES = [
   "whatsapp:read",
   "agents",
   "events",
+  "reservations",
 ] as const;
 const ONLINE_WINDOW_MS = 90_000;
 
@@ -76,6 +79,7 @@ type DashboardData = {
   accounts: Omit<WhatsAppAccount, "encryptedSecrets">[];
   automations: Automation[];
   events: BridgeEvent[];
+  reservations: HotelReservation[];
   jobs: Omit<BridgeAgentJob, "payload" | "result">[];
 };
 
@@ -372,6 +376,50 @@ export function BridgeDashboard({
                 </div>
               )}
             </Section>
+
+            {(data.reservations.length > 0 ||
+              data.accounts.some((a) => a.reservationsEnabled)) && (
+              <Section
+                description="Pedidos feitos pelo WhatsApp. Ao confirmar, o hóspede recebe o código e o evento reserva.criada vai para o Hotel Bridge (totem de check-in)."
+                title="Reservas do hotel"
+              >
+                {data.reservations.length === 0 && (
+                  <p className="text-muted-foreground text-sm">
+                    Nenhum pedido pendente ou reserva confirmada.
+                  </p>
+                )}
+                {data.reservations.map((r) => (
+                  <ReservationRow
+                    key={r.id}
+                    onDecide={(decision, message) =>
+                      call(
+                        () =>
+                          decideReservationAction({
+                            projectId,
+                            code: r.code,
+                            decision,
+                            message,
+                          }),
+                        (d) => {
+                          if (d && !d.notified) {
+                            toast.warning(
+                              `Hóspede não foi avisado no WhatsApp${d.notifyError ? `: ${d.notifyError}` : ""}`
+                            );
+                          }
+                        },
+                        decision === "confirm"
+                          ? "Reserva confirmada"
+                          : decision === "decline"
+                            ? "Pedido recusado"
+                            : "Reserva cancelada"
+                      )
+                    }
+                    pending={pending}
+                    reservation={r}
+                  />
+                ))}
+              </Section>
+            )}
 
             <Section
               description="Conecte números via WhatsApp Cloud API (oficial Meta) ou Evolution API (self-hosted). Credenciais ficam criptografadas (AES-256-GCM)."
@@ -691,6 +739,7 @@ function WhatsAppAccountRow({
     aiAutoReply?: boolean;
     aiSystemPrompt?: string;
     active?: boolean;
+    reservationsEnabled?: boolean;
   }) => void;
   onDelete: () => void;
   pending: boolean;
@@ -736,6 +785,16 @@ function WhatsAppAccountRow({
           type="checkbox"
         />
         Responder automaticamente com IA quando nenhuma automação responder
+      </label>
+      <label className="flex items-center gap-2">
+        <input
+          checked={account.reservationsEnabled}
+          disabled={pending}
+          onChange={(e) => onUpdate({ reservationsEnabled: e.target.checked })}
+          type="checkbox"
+        />
+        IA registra pedidos de reserva de hotel (a recepção confirma em
+        “Reservas do hotel”)
       </label>
       <div className="flex flex-col gap-1">
         <Label>
@@ -961,5 +1020,91 @@ function WebhookForm({
         Adicionar
       </Button>
     </form>
+  );
+}
+
+const brDate = (iso: string) => iso.split("-").reverse().join("/");
+
+function ReservationRow({
+  reservation: r,
+  onDecide,
+  pending,
+}: {
+  reservation: HotelReservation;
+  onDecide: (
+    decision: "confirm" | "decline" | "cancel",
+    message?: string
+  ) => void;
+  pending: boolean;
+}) {
+  const [message, setMessage] = useState("");
+  const isPending = r.status === "pendente";
+  // Duplo clique em vez de window.confirm: o segundo clique confirma a ação destrutiva.
+  const [armed, setArmed] = useState<"decline" | "cancel" | null>(null);
+  const ask = (decision: "decline" | "cancel") => {
+    if (armed === decision) {
+      setArmed(null);
+      onDecide(decision, message || undefined);
+    } else {
+      setArmed(decision);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-2 rounded-md border p-3 text-sm">
+      <div className="flex flex-wrap items-center gap-2 font-medium">
+        {r.guestName}
+        <Badge variant={isPending ? "secondary" : "default"}>{r.status}</Badge>
+        {!isPending && <Mono>{r.code}</Mono>}
+      </div>
+      <div className="text-muted-foreground text-xs">
+        {brDate(r.checkIn)} → {brDate(r.checkOut)} · {r.adults} adulto(s)
+        {r.children ? `, ${r.children} criança(s)` : ""}
+        {r.roomType ? ` · ${r.roomType}` : ""} · tel. {r.guestPhone}
+        {r.guestEmail ? ` · ${r.guestEmail}` : ""}
+      </div>
+      {r.notes && <div className="text-xs">Obs.: {r.notes}</div>}
+      <Input
+        maxLength={1000}
+        onChange={(e) => setMessage(e.target.value)}
+        placeholder={
+          isPending
+            ? "Mensagem extra ao hóspede (opcional): valor, forma de pagamento, motivo da recusa…"
+            : "Motivo do cancelamento (opcional)"
+        }
+        value={message}
+      />
+      <div className="flex flex-wrap gap-2">
+        {isPending && (
+          <Button
+            disabled={pending}
+            onClick={() => onDecide("confirm", message || undefined)}
+            size="sm"
+          >
+            Confirmar e enviar código
+          </Button>
+        )}
+        {isPending && (
+          <Button
+            disabled={pending}
+            onClick={() => ask("decline")}
+            size="sm"
+            variant="outline"
+          >
+            {armed === "decline" ? "Clique de novo para recusar" : "Recusar"}
+          </Button>
+        )}
+        <Button
+          disabled={pending}
+          onClick={() => ask("cancel")}
+          size="sm"
+          variant="ghost"
+        >
+          {armed === "cancel"
+            ? "Clique de novo para cancelar"
+            : "Cancelar reserva"}
+        </Button>
+      </div>
+    </div>
   );
 }

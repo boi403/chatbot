@@ -1,6 +1,6 @@
 import "server-only";
 
-import { generateText, Output } from "ai";
+import { generateText, Output, stepCountIs, type ToolSet } from "ai";
 import { z } from "zod";
 import { DEFAULT_CHAT_MODEL } from "@/lib/ai/models";
 import { getLanguageModel } from "@/lib/ai/providers";
@@ -22,6 +22,9 @@ Regras:
 export async function generateWhatsAppReply(input: {
   systemPrompt?: string | null;
   history: WhatsAppMessage[];
+  /** Ferramentas opcionais (ex.: reservas). Sem elas o comportamento é o de antes. */
+  tools?: ToolSet;
+  extraSystem?: string;
 }) {
   const messages = input.history
     .filter((m) => m.text)
@@ -36,9 +39,10 @@ export async function generateWhatsAppReply(input: {
 
   const { text } = await generateText({
     model: getLanguageModel(getBridgeModelId()),
-    system: `${input.systemPrompt || defaultWhatsAppSystemPrompt}\n\nSe precisar transferir para humano, inclua ${HANDOFF_TOKEN} no final.`,
+    system: `${input.systemPrompt || defaultWhatsAppSystemPrompt}${input.extraSystem ? `\n${input.extraSystem}` : ""}\n\nSe precisar transferir para humano, inclua ${HANDOFF_TOKEN} no final.`,
     messages,
     maxOutputTokens: 600,
+    ...(input.tools ? { tools: input.tools, stopWhen: stepCountIs(4) } : {}),
   });
 
   const handoff = text.includes(HANDOFF_TOKEN);

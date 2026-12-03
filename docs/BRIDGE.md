@@ -21,10 +21,11 @@ O Bridge transforma o chatbot em um **hub central**:
 | Entidade | Para que serve |
 | --- | --- |
 | **Projeto** | Agrupa tudo de um negócio/sistema (ex.: “Hotel”, “Restaurante”). Isolamento entre projetos. |
-| **API key (`brk_`)** | Outro sistema chama o hub. Escopos: `ai`, `whatsapp:send`, `whatsapp:read`, `agents`, `events`. Só o hash SHA-256 é salvo. |
+| **API key (`brk_`)** | Outro sistema chama o hub. Escopos: `ai`, `whatsapp:send`, `whatsapp:read`, `agents`, `events`, `reservations`. Só o hash SHA-256 é salvo. |
 | **Agente (`bra_`)** | Um computador (Windows/Linux/VPS) que executa jobs permitidos no `agent.config.json` local. |
 | **Conta WhatsApp** | Número conectado via Cloud API (Meta) ou Evolution API. Credenciais criptografadas (AES-256-GCM). |
 | **Automação** | Regra *gatilho → condições → ações*. |
+| **Reserva de hotel** | Pedido registrado pela IA no WhatsApp; a recepção confirma e o hóspede recebe o código do totem. |
 | **Webhook de saída** | URL de outro projeto que recebe eventos do hub, assinados com HMAC. |
 
 ## 2. Instalação
@@ -34,7 +35,7 @@ O Bridge transforma o chatbot em um **hub central**:
 cp .env.example .env.local     # preencha AUTH_SECRET, POSTGRES_URL, AI_GATEWAY_API_KEY, BRIDGE_ENCRYPTION_KEY
 openssl rand -base64 32        # use para BRIDGE_ENCRYPTION_KEY
 pnpm install
-pnpm db:migrate                # cria as tabelas do Bridge (migração 0009)
+pnpm db:migrate                # cria as tabelas do Bridge (migrações 0009 e 0010)
 pnpm dev
 ```
 
@@ -177,7 +178,51 @@ Proteções: caminhos relativos sem `..`, verificação de symlink para fora do 
 - **Via API**: `POST /api/bridge/v1/ai/generate` com `mode:"code"` retorna `{ language, files[], instructions }`,
   pronto para mandar a um agente com `write_files`.
 
-## 8. Segurança (resumo)
+## 8. Reservas de hotel pelo WhatsApp (totem de check-in)
+
+Liga o atendimento do WhatsApp ao **Hotel Bridge** (`boi403/kiosk-bridge`, pasta `hotel/`), que faz
+check-in/check-out no totem e cadastra o hóspede no sistema do hotel por automação.
+
+```
+cliente ──WhatsApp──▶ IA coleta dados ─▶ pedido "pendente" ─▶ painel /bridge (recepção)
+                                                                   │ Confirmar
+                    código RES-XXXXXX ◀── WhatsApp ◀───────────────┤
+                    Hotel Bridge ◀── evento custom.reserva.criada ─┘ (webhook + sincronização)
+```
+
+1. Em **WhatsApp → conta**, marque “IA registra pedidos de reserva de hotel” (precisa da resposta
+   automática com IA ligada).
+2. A IA coleta nome completo, entrada, saída, adultos e crianças (tipo de quarto, e-mail e observações
+   opcionais), repete o resumo, pede confirmação e registra o pedido. O telefone é o da conversa
+   (o modelo não consegue trocá-lo). Limite de 3 pedidos pendentes por número.
+3. A IA **não confirma reserva** (não conhece a disponibilidade). A recepção decide em
+   **Reservas do hotel** no painel, ou pela API:
+   - **Confirmar e enviar código**: status `confirmada`, emite `custom.reserva.criada` e manda o
+     código ao hóspede com as instruções do totem (mais uma mensagem opcional, ex.: forma de pagamento).
+   - **Recusar**: avisa o hóspede (sem código).
+   - **Cancelar**: emite `custom.reserva.cancelada` e avisa o hóspede.
+   A troca de status é atômica: dois cliques simultâneos não geram dois eventos.
+
+Eventos: `custom.reserva.pedido` (pedido novo, para avisar a equipe via n8n),
+`custom.reserva.criada`, `custom.reserva.cancelada`. Payload de `reserva.criada`:
+`{codigo, origem:"chatbot", nome, telefone, email, checkin, checkout, adultos, criancas, tipoQuarto, observacoes}`.
+
+API (escopo `reservations`):
+
+| Método | Rota |
+| --- | --- |
+| GET | `/api/bridge/v1/reservations?status=pendente,confirmada&desde=<ISO>` |
+| GET | `/api/bridge/v1/reservations/:codigo` |
+| POST | `/api/bridge/v1/reservations/:codigo` `{decision:"confirm"|"decline"|"cancel", message?, notifyGuest?}` |
+
+Ligação com o Hotel Bridge (use os dois juntos):
+- **Sincronização (recomendado)**: crie uma API key com escopo `reservations` e configure no Hotel
+  Bridge (`CHATBOT_URL`, `CHATBOT_API_KEY`). Ele consulta `?desde=` a cada minuto: funciona sem abrir
+  portas e recupera o que foi confirmado enquanto o PC da recepção estava desligado.
+- **Webhook (instantâneo)**: webhook de saída para `https://<hotel-bridge>/ingest/bridge`, filtro
+  `custom.reserva.*`. Exige endereço HTTPS público (ex.: Cloudflare Tunnel) e tem uma tentativa só.
+
+## 9. Segurança (resumo)
 
 - Ações sensíveis no chat (enviar WhatsApp, executar job, criar automação) exigem **aprovação** do usuário.
 - Bridge restrito a contas registradas; convidados não acessam.
@@ -187,7 +232,7 @@ Proteções: caminhos relativos sem `..`, verificação de symlink para fora do 
 - Webhooks de saída: HMAC + bloqueio de hosts privados em produção (SSRF).
 - Rate limit por chave/agente (Redis).
 
-## 9. Deploy
+## 10. Deploy
 
 - **Vercel**: funciona (o long-polling do agente usa ~20s por requisição, dentro de `maxDuration=30`).
   Atenção ao custo de invocações com muitos agentes; ajuste o intervalo se necessário.
@@ -196,7 +241,7 @@ Proteções: caminhos relativos sem `..`, verificação de symlink para fora do 
 
 Fluxo: código → git → servidor → `pnpm build` (roda migrações) → PM2 reload → Nginx → navegador.
 
-## 10. Limitações conhecidas / próximos passos
+## 11. Limitações conhecidas / próximos passos
 
 - Envio de templates, mídia (imagem/áudio/documento) e botões interativos no WhatsApp.
 - Retentativas automáticas de webhooks de saída (hoje: 1 tentativa, 10s de timeout, registrado em log).

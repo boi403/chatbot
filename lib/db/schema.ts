@@ -1,6 +1,7 @@
 import type { InferSelectModel } from "drizzle-orm";
 import {
   boolean,
+  date,
   foreignKey,
   index,
   integer,
@@ -325,6 +326,10 @@ export const whatsappAccount = pgTable(
     verifyToken: varchar("verifyToken", { length: 64 }).notNull(),
     aiAutoReply: boolean("aiAutoReply").notNull().default(false),
     aiSystemPrompt: text("aiSystemPrompt"),
+    /** Permite que a IA registre pedidos de reserva de hotel nesta conta. */
+    reservationsEnabled: boolean("reservationsEnabled")
+      .notNull()
+      .default(false),
     active: boolean("active").notNull().default(true),
     createdAt: timestamp("createdAt").notNull().defaultNow(),
   },
@@ -473,3 +478,68 @@ export const bridgeEvent = pgTable(
 );
 
 export type BridgeEvent = InferSelectModel<typeof bridgeEvent>;
+
+/* -------------------------------------------------------------------------- */
+/*                         RESERVAS DE HOTEL (WhatsApp)                       */
+/*  A IA registra o pedido (pendente); a recepção confirma no painel/API.     */
+/*  Na confirmação o hub emite custom.reserva.criada para o Hotel Bridge.     */
+/* -------------------------------------------------------------------------- */
+
+export const hotelReservationStatus = [
+  "pendente",
+  "confirmada",
+  "cancelada",
+  "recusada",
+] as const;
+
+export type HotelReservationStatus = (typeof hotelReservationStatus)[number];
+
+export const hotelReservation = pgTable(
+  "HotelReservation",
+  {
+    id: uuid("id").primaryKey().notNull().defaultRandom(),
+    projectId: uuid("projectId")
+      .notNull()
+      .references(() => bridgeProject.id, { onDelete: "cascade" }),
+    accountId: uuid("accountId").references(() => whatsappAccount.id, {
+      onDelete: "set null",
+    }),
+    conversationId: uuid("conversationId").references(
+      () => whatsappConversation.id,
+      { onDelete: "set null" }
+    ),
+    /** Código que o hóspede usa no totem (ex.: RES-7K2M9P). */
+    code: varchar("code", { length: 20 }).notNull(),
+    status: varchar("status", { enum: hotelReservationStatus })
+      .notNull()
+      .default("pendente"),
+    guestName: varchar("guestName", { length: 120 }).notNull(),
+    /** Telefone da conversa do WhatsApp (E.164 sem +), não digitado pela IA. */
+    guestPhone: varchar("guestPhone", { length: 32 }).notNull(),
+    guestEmail: varchar("guestEmail", { length: 160 }),
+    checkIn: date("checkIn", { mode: "string" }).notNull(),
+    checkOut: date("checkOut", { mode: "string" }).notNull(),
+    adults: integer("adults").notNull().default(1),
+    children: integer("children").notNull().default(0),
+    roomType: varchar("roomType", { length: 60 }),
+    notes: text("notes"),
+    /** Quem decidiu: "user:<id>" (painel) ou "api:<keyId>". */
+    decidedBy: varchar("decidedBy", { length: 128 }),
+    decidedAt: timestamp("decidedAt"),
+    createdAt: timestamp("createdAt").notNull().defaultNow(),
+    updatedAt: timestamp("updatedAt").notNull().defaultNow(),
+  },
+  (table) => ({
+    codeIdx: uniqueIndex("HotelReservation_code_idx").on(table.code),
+    projectIdx: index("HotelReservation_project_status_idx").on(
+      table.projectId,
+      table.status,
+      table.checkIn
+    ),
+    conversationIdx: index("HotelReservation_conversation_idx").on(
+      table.conversationId
+    ),
+  })
+);
+
+export type HotelReservation = InferSelectModel<typeof hotelReservation>;

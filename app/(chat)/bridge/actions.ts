@@ -22,6 +22,7 @@ import {
   setAutomationEnabled,
   updateWhatsAppAccount,
 } from "@/lib/bridge/queries";
+import { decideReservation } from "@/lib/bridge/reservations";
 import {
   automationActionSchema,
   automationConditionsSchema,
@@ -218,13 +219,19 @@ export async function createWhatsAppAccountAction(
 export async function updateWhatsAppAccountAction(
   projectId: string,
   accountId: string,
-  patch: { aiAutoReply?: boolean; aiSystemPrompt?: string; active?: boolean }
+  patch: {
+    aiAutoReply?: boolean;
+    aiSystemPrompt?: string;
+    active?: boolean;
+    reservationsEnabled?: boolean;
+  }
 ) {
   return await run(async () => {
     const project = await requireOwner(projectId);
     const data = z
       .object({
         aiAutoReply: z.boolean().optional(),
+        reservationsEnabled: z.boolean().optional(),
         aiSystemPrompt: z.string().max(8000).optional(),
         active: z.boolean().optional(),
       })
@@ -305,5 +312,32 @@ export async function deleteAutomationAction(
   return await run(async () => {
     const project = await requireOwner(projectId);
     await deleteAutomation(automationId, project.id);
+  });
+}
+
+export async function decideReservationAction(input: {
+  projectId: string;
+  code: string;
+  decision: "confirm" | "decline" | "cancel";
+  message?: string;
+}) {
+  return await run(async () => {
+    const project = await requireOwner(input.projectId);
+    const session = await auth();
+    const data = z
+      .object({
+        code: z.string().trim().min(3).max(20),
+        decision: z.enum(["confirm", "decline", "cancel"]),
+        message: z.string().max(1000).optional(),
+      })
+      .parse(input);
+    const result = await decideReservation({
+      projectId: project.id,
+      code: data.code,
+      decision: data.decision,
+      actor: `user:${session?.user?.id ?? "?"}`,
+      message: data.message,
+    });
+    return { notified: result.notified, notifyError: result.notifyError };
   });
 }

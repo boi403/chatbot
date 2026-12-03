@@ -71,6 +71,13 @@
       "when": 1796300800946,
       "tag": "0009_bridge_whatsapp",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796311659819,
+      "tag": "0010_hotel_reservations",
+      "breakpoints": true
     }
   ]
 }
