@@ -476,7 +476,12 @@ export async function updateWhatsAppAccount(
   patch: Partial<
     Pick<
       WhatsAppAccount,
-      "aiAutoReply" | "aiSystemPrompt" | "active" | "reservationsEnabled"
+      | "aiAutoReply"
+      | "aiSystemPrompt"
+      | "active"
+      | "reservationsEnabled"
+      | "pixKey"
+      | "pixHolder"
     >
   >
 ) {

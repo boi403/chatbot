@@ -19,8 +19,12 @@ import {
   checkReservationDates,
   confirmationMessage,
   declineMessage,
+  formatBRL,
   generateReservationCode,
   MAX_PENDING_PER_CONVERSATION,
+  PIX_DEADLINE_HOURS,
+  paymentRefSchema,
+  paymentRequestMessage,
   pmsNumberSchema,
   type ReservationRequest,
   reservationRequestSchema,
@@ -107,7 +111,11 @@ export async function createPendingReservation(input: {
 
 export function listReservations(
   projectId: string,
-  statuses: HotelReservationStatus[] = ["pendente", "confirmada"],
+  statuses: HotelReservationStatus[] = [
+    "pendente",
+    "aguardando_pagamento",
+    "confirmada",
+  ],
   limit = 100,
   /** Só alteradas a partir desta data (sincronização incremental, ordem por updatedAt). */
   since?: Date
@@ -147,9 +155,15 @@ export async function getReservationByCode(projectId: string, code: string) {
 /* ------------------------------ Decisão humana ----------------------------- */
 
 const TRANSITIONS = {
-  confirm: { from: ["pendente"], to: "confirmada" },
+  /** Disponibilidade ok: define o valor e cobra o PIX antecipado do hóspede. */
+  approve: { from: ["pendente"], to: "aguardando_pagamento" },
+  /** PIX conferido no banco: confirma, manda o código e avisa o Hotel Bridge. */
+  confirm: { from: ["aguardando_pagamento"], to: "confirmada" },
   decline: { from: ["pendente"], to: "recusada" },
-  cancel: { from: ["pendente", "confirmada"], to: "cancelada" },
+  cancel: {
+    from: ["pendente", "aguardando_pagamento", "confirmada"],
+    to: "cancelada",
+  },
 } as const satisfies Record<
   string,
   { from: HotelReservationStatus[]; to: HotelReservationStatus }
@@ -158,9 +172,11 @@ const TRANSITIONS = {
 export type ReservationDecision = keyof typeof TRANSITIONS;
 
 /**
- * Confirma, recusa ou cancela. A troca de status é atômica (WHERE status IN ...),
- * então dois cliques simultâneos não emitem o evento duas vezes.
- * Confirmar emite `custom.reserva.criada` (Hotel Bridge) e envia o código ao hóspede.
+ * Regra do hotel: toda reserva do WhatsApp é paga antes por PIX.
+ *   pendente --approve(valor)--> aguardando_pagamento --confirm(ID do PIX)--> confirmada
+ * A troca de status é atômica (WHERE status IN ...), então dois cliques simultâneos não
+ * emitem o evento duas vezes. Só `confirm` emite custom.reserva.criada (Hotel Bridge):
+ * o totem nunca recebe reserva sem pagamento.
  */
 export async function decideReservation(input: {
   projectId: string;
@@ -169,22 +185,67 @@ export async function decideReservation(input: {
   actor: string;
   message?: string;
   notifyGuest?: boolean;
-  /** Nº da reserva no sistema do hotel (só vale ao confirmar). */
+  /** Nº da reserva no sistema do hotel (vale ao aprovar ou confirmar). */
   pmsNumber?: string;
+  /** Valor do PIX antecipado, em centavos (obrigatório ao aprovar). */
+  amountCents?: number;
+  /** ID do PIX recebido (obrigatório ao confirmar). */
+  paymentRef?: string;
 }) {
   const rule = TRANSITIONS[input.decision];
   const pms =
-    input.decision === "confirm" && input.pmsNumber
+    (input.decision === "confirm" || input.decision === "approve") &&
+    input.pmsNumber
       ? pmsNumberSchema.parse(input.pmsNumber)
       : undefined;
+  const now = new Date();
+  const extra: Partial<HotelReservation> = pms
+    ? { pmsReservationNumber: pms }
+    : {};
+
+  if (input.decision === "approve") {
+    if (
+      !Number.isInteger(input.amountCents) ||
+      (input.amountCents ?? 0) < 100
+    ) {
+      throw new ReservationError(
+        "amount_required",
+        "Informe o valor do PIX antecipado."
+      );
+    }
+    const current = await getReservationByCode(input.projectId, input.code);
+    const account =
+      current?.accountId &&
+      (await getWhatsAppAccountInProject(current.accountId, input.projectId));
+    if (current && !account?.pixKey) {
+      throw new ReservationError(
+        "pix_not_configured",
+        "Cadastre a chave PIX na conta do WhatsApp antes de aprovar."
+      );
+    }
+    extra.amountCents = input.amountCents;
+    extra.paymentDueAt = new Date(
+      now.getTime() + PIX_DEADLINE_HOURS * 3_600_000
+    );
+  } else if (input.decision === "confirm") {
+    if (!input.paymentRef) {
+      throw new ReservationError(
+        "payment_required",
+        "Informe o ID do PIX recebido para confirmar."
+      );
+    }
+    extra.paymentRef = paymentRefSchema.parse(input.paymentRef);
+    extra.paidAt = now;
+  }
+
   const [row] = await db
     .update(hotelReservation)
     .set({
+      ...extra,
       status: rule.to,
       decidedBy: input.actor,
-      decidedAt: new Date(),
-      updatedAt: new Date(),
-      ...(pms ? { pmsReservationNumber: pms } : {}),
+      decidedAt: now,
+      updatedAt: now,
     })
     .where(
       and(
@@ -233,18 +294,28 @@ async function afterDecision(
 
   let notified = false;
   let notifyError: string | null = null;
-  if (input.notifyGuest !== false && row.accountId) {
+  // A cobrança do PIX sempre vai ao hóspede: sem ela a reserva não anda.
+  const notify = input.decision === "approve" || input.notifyGuest !== false;
+  if (notify && row.accountId) {
     const account = await getWhatsAppAccountInProject(
       row.accountId,
       row.projectId
     );
     if (account) {
-      const text =
-        input.decision === "confirm"
-          ? confirmationMessage(row, input.message)
-          : input.decision === "decline"
-            ? declineMessage(row, input.message)
-            : cancelMessage(row, input.message);
+      let text: string;
+      if (input.decision === "approve") {
+        text = paymentRequestMessage(
+          row,
+          { key: account.pixKey ?? "", holder: account.pixHolder },
+          input.message
+        );
+      } else if (input.decision === "confirm") {
+        text = confirmationMessage(row, input.message);
+      } else if (input.decision === "decline") {
+        text = declineMessage(row, input.message);
+      } else {
+        text = cancelMessage(row, input.message);
+      }
       try {
         await sendWhatsAppText({
           account,
@@ -280,7 +351,11 @@ export async function setPmsReservationNumber(input: {
       and(
         eq(hotelReservation.projectId, input.projectId),
         eq(hotelReservation.code, input.code.trim().toUpperCase()),
-        inArray(hotelReservation.status, ["pendente", "confirmada"])
+        inArray(hotelReservation.status, [
+          "pendente",
+          "aguardando_pagamento",
+          "confirmada",
+        ])
       )
     )
     .returning();
@@ -327,7 +402,10 @@ RESERVAS DE HOSPEDAGEM (hoje é ${today}):
 - Antes de registrar, colete: nome completo do titular, data de entrada, data de saída, número de adultos e de crianças. Tipo de quarto, e-mail e observações são opcionais.
 - Converta datas para AAAA-MM-DD considerando a data de hoje. Se faltar algo ou estiver ambíguo, pergunte.
 - Repita o resumo e peça confirmação do cliente ANTES de chamar a ferramenta.
-- O pedido NÃO é a reserva confirmada: diga que a recepção vai confirmar a disponibilidade e enviar o código da reserva por aqui. Nunca invente código, preço ou disponibilidade.
+- O pedido NÃO é a reserva confirmada: diga que a recepção vai conferir a disponibilidade e enviar o valor e a chave PIX por aqui.
+- Toda reserva é paga ANTES, por PIX. A reserva só vale depois que a recepção confere o PIX e envia o código.
+- Se o cliente mandar comprovante, agradeça e diga que a recepção vai conferir e enviar o código. Você NUNCA confirma pagamento.
+- Nunca invente código, preço, chave PIX ou disponibilidade.
 - Para "qual é meu código / minha reserva", use consultarMinhasReservas.`;
 }
 
@@ -348,7 +426,7 @@ export function reservationTools(input: {
             ok: true,
             status: "pendente",
             mensagem:
-              "Pedido registrado. A recepção vai confirmar a disponibilidade e enviar o código da reserva nesta conversa.",
+              "Pedido registrado. A recepção vai conferir a disponibilidade e enviar o valor e a chave PIX nesta conversa. A reserva é confirmada depois do pagamento.",
             entrada: row.checkIn,
             saida: row.checkOut,
           };
@@ -382,9 +460,17 @@ export function reservationTools(input: {
           input.conversation.contactPhone
         );
         return rows.map((r) => ({
-          // Código só é mostrado depois de confirmado pela recepção.
+          // Código só é mostrado depois de confirmado (pago) pela recepção.
           codigo: r.status === "confirmada" ? r.code : null,
           situacao: r.status,
+          ...(r.status === "aguardando_pagamento"
+            ? {
+                valorPix: r.amountCents ? formatBRL(r.amountCents) : null,
+                chavePix: input.account.pixKey,
+                recebedorPix: input.account.pixHolder,
+                prazoPagamento: r.paymentDueAt?.toISOString() ?? null,
+              }
+            : {}),
           entrada: r.checkIn,
           saida: r.checkOut,
           pessoas: r.adults + r.children,

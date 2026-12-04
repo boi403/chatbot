@@ -22,7 +22,11 @@ import {
   setAutomationEnabled,
   updateWhatsAppAccount,
 } from "@/lib/bridge/queries";
-import { pmsNumberSchema } from "@/lib/bridge/reservation-rules";
+import {
+  amountSchema,
+  paymentRefSchema,
+  pmsNumberSchema,
+} from "@/lib/bridge/reservation-rules";
 import {
   decideReservation,
   setPmsReservationNumber,
@@ -228,6 +232,8 @@ export async function updateWhatsAppAccountAction(
     aiSystemPrompt?: string;
     active?: boolean;
     reservationsEnabled?: boolean;
+    pixKey?: string;
+    pixHolder?: string;
   }
 ) {
   return await run(async () => {
@@ -238,6 +244,19 @@ export async function updateWhatsAppAccountAction(
         reservationsEnabled: z.boolean().optional(),
         aiSystemPrompt: z.string().max(8000).optional(),
         active: z.boolean().optional(),
+        // Chave PIX é pública (vai para o hóspede); vazio apaga.
+        pixKey: z
+          .string()
+          .trim()
+          .max(140)
+          .optional()
+          .transform((v) => (v === "" ? null : v)),
+        pixHolder: z
+          .string()
+          .trim()
+          .max(100)
+          .optional()
+          .transform((v) => (v === "" ? null : v)),
       })
       .parse(patch);
     await updateWhatsAppAccount(accountId, project.id, data);
@@ -322,9 +341,12 @@ export async function deleteAutomationAction(
 export async function decideReservationAction(input: {
   projectId: string;
   code: string;
-  decision: "confirm" | "decline" | "cancel";
+  decision: "approve" | "confirm" | "decline" | "cancel";
   message?: string;
   pmsNumber?: string;
+  /** Valor em reais digitado na recepção (ex.: "350,00"). */
+  amount?: string;
+  paymentRef?: string;
 }) {
   return await run(async () => {
     const project = await requireOwner(input.projectId);
@@ -332,9 +354,11 @@ export async function decideReservationAction(input: {
     const data = z
       .object({
         code: z.string().trim().min(3).max(20),
-        decision: z.enum(["confirm", "decline", "cancel"]),
+        decision: z.enum(["approve", "confirm", "decline", "cancel"]),
         message: z.string().max(1000).optional(),
         pmsNumber: pmsNumberSchema.optional(),
+        amount: amountSchema.optional(),
+        paymentRef: paymentRefSchema.optional(),
       })
       .parse(input);
     const result = await decideReservation({
@@ -344,6 +368,8 @@ export async function decideReservationAction(input: {
       actor: `user:${session?.user?.id ?? "?"}`,
       message: data.message,
       pmsNumber: data.pmsNumber,
+      amountCents: data.amount,
+      paymentRef: data.paymentRef,
     });
     return { notified: result.notified, notifyError: result.notifyError };
   });

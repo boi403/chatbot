@@ -381,26 +381,26 @@ export function BridgeDashboard({
             {(data.reservations.length > 0 ||
               data.accounts.some((a) => a.reservationsEnabled)) && (
               <Section
-                description="Pedidos feitos pelo WhatsApp. Ao confirmar, o hóspede recebe o código e o evento reserva.criada vai para o Hotel Bridge (totem de check-in)."
+                description="Pedidos feitos pelo WhatsApp. Pagamento sempre antecipado por PIX: aprovar envia valor e chave; depois de conferir o PIX, confirmar envia o código e o evento reserva.criada vai para o Hotel Bridge (totem de check-in)."
                 title="Reservas do hotel"
               >
                 {data.reservations.length === 0 && (
                   <p className="text-muted-foreground text-sm">
-                    Nenhum pedido pendente ou reserva confirmada.
+                    Nenhum pedido pendente, aguardando PIX ou reserva
+                    confirmada.
                   </p>
                 )}
                 {data.reservations.map((r) => (
                   <ReservationRow
                     key={r.id}
-                    onDecide={(decision, message, pmsNumber) =>
+                    onDecide={(decision, input) =>
                       call(
                         () =>
                           decideReservationAction({
                             projectId,
                             code: r.code,
                             decision,
-                            message,
-                            pmsNumber,
+                            ...input,
                           }),
                         (d) => {
                           if (d && !d.notified) {
@@ -409,11 +409,13 @@ export function BridgeDashboard({
                             );
                           }
                         },
-                        decision === "confirm"
-                          ? "Reserva confirmada"
-                          : decision === "decline"
-                            ? "Pedido recusado"
-                            : "Reserva cancelada"
+                        decision === "approve"
+                          ? "Aprovada: PIX enviado ao hóspede"
+                          : decision === "confirm"
+                            ? "Reserva confirmada"
+                            : decision === "decline"
+                              ? "Pedido recusado"
+                              : "Reserva cancelada"
                       )
                     }
                     onSavePms={(pmsNumber) =>
@@ -754,11 +756,18 @@ function WhatsAppAccountRow({
     aiSystemPrompt?: string;
     active?: boolean;
     reservationsEnabled?: boolean;
+    pixKey?: string;
+    pixHolder?: string;
   }) => void;
   onDelete: () => void;
   pending: boolean;
 }) {
   const [prompt, setPrompt] = useState(account.aiSystemPrompt ?? "");
+  const [pixKey, setPixKey] = useState(account.pixKey ?? "");
+  const [pixHolder, setPixHolder] = useState(account.pixHolder ?? "");
+  const pixChanged =
+    pixKey.trim() !== (account.pixKey ?? "") ||
+    pixHolder.trim() !== (account.pixHolder ?? "");
   const webhookUrl = `${baseUrl}/api/whatsapp/webhook/${account.id}`;
   return (
     <div className="flex flex-col gap-3 rounded-md border p-3 text-sm">
@@ -810,6 +819,42 @@ function WhatsAppAccountRow({
         IA registra pedidos de reserva de hotel (a recepção confirma em
         “Reservas do hotel”)
       </label>
+      {account.reservationsEnabled && (
+        <div className="flex flex-col gap-1">
+          <Label>PIX para pagamento antecipado das reservas</Label>
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
+              className="w-64"
+              maxLength={140}
+              onChange={(e) => setPixKey(e.target.value)}
+              placeholder="Chave PIX (CNPJ, e-mail, telefone ou aleatória)"
+              value={pixKey}
+            />
+            <Input
+              className="w-56"
+              maxLength={100}
+              onChange={(e) => setPixHolder(e.target.value)}
+              placeholder="Nome do recebedor"
+              value={pixHolder}
+            />
+            <Button
+              disabled={pending || !pixChanged}
+              onClick={() =>
+                onUpdate({ pixKey: pixKey.trim(), pixHolder: pixHolder.trim() })
+              }
+              size="sm"
+              variant="outline"
+            >
+              Salvar PIX
+            </Button>
+          </div>
+          {!account.pixKey && (
+            <span className="text-destructive text-xs">
+              Sem chave PIX a recepção não consegue aprovar reservas.
+            </span>
+          )}
+        </div>
+      )}
       <div className="flex flex-col gap-1">
         <Label>
           Instruções da IA (persona, horários, preços, regras do negócio)
@@ -1039,6 +1084,16 @@ function WebhookForm({
 
 const brDate = (iso: string) => iso.split("-").reverse().join("/");
 
+type ReservationDecisionInput = {
+  message?: string;
+  pmsNumber?: string;
+  amount?: string;
+  paymentRef?: string;
+};
+
+const BRL = (cents: number) =>
+  (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+
 function ReservationRow({
   reservation: r,
   onDecide,
@@ -1047,23 +1102,30 @@ function ReservationRow({
 }: {
   reservation: HotelReservation;
   onDecide: (
-    decision: "confirm" | "decline" | "cancel",
-    message?: string,
-    pmsNumber?: string
+    decision: "approve" | "confirm" | "decline" | "cancel",
+    input: ReservationDecisionInput
   ) => void;
   onSavePms: (pmsNumber: string) => void;
   pending: boolean;
 }) {
   const [message, setMessage] = useState("");
   const [pms, setPms] = useState(r.pmsReservationNumber ?? "");
+  const [amount, setAmount] = useState("");
+  const [pixId, setPixId] = useState("");
   const pmsValid = /^[A-Za-z0-9-]{1,20}$/.test(pms.trim());
+  const amountValid = /^\d{1,3}(\.?\d{3})*(,\d{1,2})?$/.test(amount.trim());
+  const pixIdValid = /^[A-Za-z0-9-]{4,64}$/.test(pixId.trim());
   const isPending = r.status === "pendente";
+  const awaitingPix = r.status === "aguardando_pagamento";
+  const isConfirmed = r.status === "confirmada";
+  const overdue =
+    awaitingPix && r.paymentDueAt && new Date(r.paymentDueAt) < new Date();
   // Duplo clique em vez de window.confirm: o segundo clique confirma a ação destrutiva.
   const [armed, setArmed] = useState<"decline" | "cancel" | null>(null);
   const ask = (decision: "decline" | "cancel") => {
     if (armed === decision) {
       setArmed(null);
-      onDecide(decision, message || undefined);
+      onDecide(decision, { message: message || undefined });
     } else {
       setArmed(decision);
     }
@@ -1073,8 +1135,11 @@ function ReservationRow({
     <div className="flex flex-col gap-2 rounded-md border p-3 text-sm">
       <div className="flex flex-wrap items-center gap-2 font-medium">
         {r.guestName}
-        <Badge variant={isPending ? "secondary" : "default"}>{r.status}</Badge>
-        {!isPending && <Mono>{r.code}</Mono>}
+        <Badge variant={isConfirmed ? "default" : "secondary"}>
+          {awaitingPix ? "aguardando PIX" : r.status}
+        </Badge>
+        {isConfirmed && <Mono>{r.code}</Mono>}
+        {overdue && <Badge variant="destructive">prazo do PIX vencido</Badge>}
       </div>
       <div className="text-muted-foreground text-xs">
         {brDate(r.checkIn)} → {brDate(r.checkOut)} · {r.adults} adulto(s)
@@ -1083,7 +1148,37 @@ function ReservationRow({
         {r.guestEmail ? ` · ${r.guestEmail}` : ""}
       </div>
       {r.notes && <div className="text-xs">Obs.: {r.notes}</div>}
+      {r.amountCents != null && (
+        <div className="text-xs">
+          PIX: {BRL(r.amountCents)}
+          {awaitingPix && r.paymentDueAt
+            ? ` · prazo ${new Date(r.paymentDueAt).toLocaleString("pt-BR")}`
+            : ""}
+          {r.paidAt
+            ? ` · recebido em ${new Date(r.paidAt).toLocaleString("pt-BR")} (ID ${r.paymentRef})`
+            : ""}
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-2">
+        {isPending && (
+          <Input
+            className="w-36"
+            inputMode="decimal"
+            maxLength={13}
+            onChange={(e) => setAmount(e.target.value)}
+            placeholder="Valor R$ (ex.: 350,00)"
+            value={amount}
+          />
+        )}
+        {awaitingPix && (
+          <Input
+            className="w-72"
+            maxLength={64}
+            onChange={(e) => setPixId(e.target.value)}
+            placeholder="ID do PIX recebido (extrato/comprovante)"
+            value={pixId}
+          />
+        )}
         <Input
           className="w-56"
           inputMode="numeric"
@@ -1092,7 +1187,7 @@ function ReservationRow({
           placeholder="Nº da reserva no Newhotel"
           value={pms}
         />
-        {!isPending && pms.trim() !== (r.pmsReservationNumber ?? "") && (
+        {isConfirmed && pms.trim() !== (r.pmsReservationNumber ?? "") && (
           <Button
             disabled={pending || !pmsValid}
             onClick={() => onSavePms(pms.trim())}
@@ -1102,7 +1197,7 @@ function ReservationRow({
             Salvar nº
           </Button>
         )}
-        {!(isPending || r.pmsReservationNumber) && (
+        {isConfirmed && !r.pmsReservationNumber && (
           <span className="text-destructive text-xs">
             Sem nº do Newhotel: o totem vai mandar o hóspede para a recepção.
           </span>
@@ -1110,29 +1205,56 @@ function ReservationRow({
       </div>
       {isPending && (
         <div className="text-muted-foreground text-xs">
-          Lance a reserva no Newhotel, digite o nº acima e confirme.
+          Confira a disponibilidade, informe o valor e aprove: o hóspede recebe
+          a chave PIX e o prazo.
+        </div>
+      )}
+      {awaitingPix && (
+        <div className="text-muted-foreground text-xs">
+          Só confirme depois de ver o PIX no extrato do banco (comprovante
+          sozinho pode ser falso). Lance a reserva no Newhotel com o pagamento
+          antecipado (cód. 88) e digite o nº acima.
         </div>
       )}
       <Input
         maxLength={1000}
         onChange={(e) => setMessage(e.target.value)}
         placeholder={
-          isPending
-            ? "Mensagem extra ao hóspede (opcional): valor, forma de pagamento, motivo da recusa…"
-            : "Motivo do cancelamento (opcional)"
+          isConfirmed
+            ? "Motivo do cancelamento (opcional)"
+            : "Mensagem extra ao hóspede (opcional)"
         }
         value={message}
       />
       <div className="flex flex-wrap gap-2">
         {isPending && (
           <Button
-            disabled={pending || !pmsValid}
+            disabled={pending || !amountValid}
             onClick={() =>
-              onDecide("confirm", message || undefined, pms.trim())
+              onDecide("approve", {
+                message: message || undefined,
+                amount: amount.trim(),
+                pmsNumber: pmsValid ? pms.trim() : undefined,
+              })
             }
             size="sm"
           >
-            Confirmar e enviar código
+            Aprovar e enviar PIX
+          </Button>
+        )}
+        {awaitingPix && (
+          <Button
+            disabled={pending || !pixIdValid || !pmsValid}
+            onClick={() =>
+              onDecide("confirm", {
+                message: message || undefined,
+                paymentRef: pixId.trim(),
+                pmsNumber: pms.trim(),
+              })
+            }
+            size="sm"
+          >
+            PIX recebido: confirmar e enviar código
           </Button>
         )}
         {isPending && (

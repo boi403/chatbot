@@ -6,12 +6,12 @@ import { hotelReservationStatus } from "@/lib/db/schema";
 
 const statusList = z
   .string()
-  .default("pendente,confirmada")
+  .default("pendente,aguardando_pagamento,confirmada")
   .transform((v) => v.split(",").map((s) => s.trim()))
   .pipe(z.array(z.enum(hotelReservationStatus)).min(1));
 
 /**
- * Lista reservas do projeto. ?status=pendente,confirmada (padrão).
+ * Lista reservas do projeto. ?status=pendente,aguardando_pagamento,confirmada (padrão).
  * ?desde=<ISO> devolve só as alteradas desde então, em ordem de alteração:
  * é como o Hotel Bridge sincroniza sem depender do webhook (que não tem retentativa).
  */

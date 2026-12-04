@@ -78,7 +78,7 @@ async function BridgePage({ searchParams }: PageProps) {
     listWhatsAppAccounts(project.id),
     listAutomations(project.id),
     listBridgeEvents(project.id, 30),
-    listReservations(project.id, ["pendente", "confirmada"], 100),
+    listReservations(project.id, undefined, 100),
   ]);
   const jobs = await listAgentJobs(
     agents.map((a) => a.id),

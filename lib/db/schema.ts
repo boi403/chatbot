@@ -330,6 +330,10 @@ export const whatsappAccount = pgTable(
     reservationsEnabled: boolean("reservationsEnabled")
       .notNull()
       .default(false),
+    /** Chave PIX (pública) enviada ao hóspede para o pagamento antecipado da reserva. */
+    pixKey: varchar("pixKey", { length: 140 }),
+    /** Nome do recebedor exibido junto da chave (o hóspede confere no app do banco). */
+    pixHolder: varchar("pixHolder", { length: 100 }),
     active: boolean("active").notNull().default(true),
     createdAt: timestamp("createdAt").notNull().defaultNow(),
   },
@@ -487,6 +491,8 @@ export type BridgeEvent = InferSelectModel<typeof bridgeEvent>;
 
 export const hotelReservationStatus = [
   "pendente",
+  /** Disponibilidade aprovada pela recepção; aguardando o PIX antecipado do hóspede. */
+  "aguardando_pagamento",
   "confirmada",
   "cancelada",
   "recusada",
@@ -528,6 +534,14 @@ export const hotelReservation = pgTable(
      * recepção. O robô do Hotel Bridge usa esse número para achar a reserva no check-in.
      */
     pmsReservationNumber: varchar("pmsReservationNumber", { length: 20 }),
+    /** Valor cobrado por PIX antecipado, em centavos (definido ao aprovar). */
+    amountCents: integer("amountCents"),
+    /** Prazo para o hóspede pagar; vencido, a recepção cancela. */
+    paymentDueAt: timestamp("paymentDueAt"),
+    /** Quando a recepção conferiu o PIX no extrato do banco. */
+    paidAt: timestamp("paidAt"),
+    /** Identificador do PIX (E2E/ID do comprovante), digitado pela recepção. */
+    paymentRef: varchar("paymentRef", { length: 64 }),
     /** Quem decidiu: "user:<id>" (painel) ou "api:<keyId>". */
     decidedBy: varchar("decidedBy", { length: 128 }),
     decidedAt: timestamp("decidedAt"),
