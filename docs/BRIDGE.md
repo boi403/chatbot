@@ -21,10 +21,11 @@ O Bridge transforma o chatbot em um **hub central**:
 | Entidade | Para que serve |
 | --- | --- |
 | **Projeto** | Agrupa tudo de um negócio/sistema (ex.: “Hotel”, “Restaurante”). Isolamento entre projetos. |
-| **API key (`brk_`)** | Outro sistema chama o hub. Escopos: `ai`, `whatsapp:send`, `whatsapp:read`, `agents`, `events`. Só o hash SHA-256 é salvo. |
+| **API key (`brk_`)** | Outro sistema chama o hub. Escopos: `ai`, `whatsapp:send`, `whatsapp:read`, `agents`, `events`, `reservations`. Só o hash SHA-256 é salvo. |
 | **Agente (`bra_`)** | Um computador (Windows/Linux/VPS) que executa jobs permitidos no `agent.config.json` local. |
 | **Conta WhatsApp** | Número conectado via Cloud API (Meta) ou Evolution API. Credenciais criptografadas (AES-256-GCM). |
 | **Automação** | Regra *gatilho → condições → ações*. |
+| **Reserva de hotel** | Pedido registrado pela IA no WhatsApp; a recepção confirma e o hóspede recebe o código do totem. |
 | **Webhook de saída** | URL de outro projeto que recebe eventos do hub, assinados com HMAC. |
 
 ## 2. Instalação
@@ -34,7 +35,7 @@ O Bridge transforma o chatbot em um **hub central**:
 cp .env.example .env.local     # preencha AUTH_SECRET, POSTGRES_URL, AI_GATEWAY_API_KEY, BRIDGE_ENCRYPTION_KEY
 openssl rand -base64 32        # use para BRIDGE_ENCRYPTION_KEY
 pnpm install
-pnpm db:migrate                # cria as tabelas do Bridge (migração 0009)
+pnpm db:migrate                # cria as tabelas do Bridge (migrações 0009 e 0010)
 pnpm dev
 ```
 
@@ -177,7 +178,69 @@ Proteções: caminhos relativos sem `..`, verificação de symlink para fora do 
 - **Via API**: `POST /api/bridge/v1/ai/generate` com `mode:"code"` retorna `{ language, files[], instructions }`,
   pronto para mandar a um agente com `write_files`.
 
-## 8. Segurança (resumo)
+## 8. Reservas de hotel pelo WhatsApp (totem de check-in)
+
+Liga o atendimento do WhatsApp ao **Hotel Bridge** (`boi403/kiosk-bridge`, pasta `hotel/`), que faz
+check-in/check-out no totem e cadastra o hóspede no sistema do hotel por automação.
+
+Regra: **toda reserva é paga antes, por PIX**. O totem só recebe reserva paga.
+
+```
+cliente ──WhatsApp──▶ IA coleta dados ─▶ "pendente" ─▶ painel /bridge (recepção)
+                                                          │ Aprovar (valor)
+                 valor + chave PIX + prazo ◀── WhatsApp ◀─┤ "aguardando_pagamento"
+                 PIX ──▶ conta do hotel ──▶ recepção confere no extrato
+                                                          │ PIX recebido (ID do PIX + nº Newhotel)
+                 código RES-XXXXXX ◀── WhatsApp ◀─────────┤ "confirmada"
+                 Hotel Bridge ◀── custom.reserva.criada ──┘ (webhook + sincronização)
+```
+
+1. Em **WhatsApp → conta**, marque “IA registra pedidos de reserva de hotel” (precisa da resposta
+   automática com IA ligada) e cadastre a **chave PIX** e o **nome do recebedor** (sem chave a
+   recepção não consegue aprovar).
+2. A IA coleta nome completo, entrada, saída, adultos e crianças (tipo de quarto, e-mail e observações
+   opcionais), repete o resumo, pede confirmação e registra o pedido. O telefone é o da conversa
+   (o modelo não consegue trocá-lo). Limite de 3 pedidos pendentes por número.
+3. A IA **não aprova, não confirma pagamento e não inventa preço ou chave**. A recepção decide em
+   **Reservas do hotel** no painel, ou pela API:
+   - **Aprovar e enviar PIX** (pendente): digita o valor. Status `aguardando_pagamento`; o hóspede
+     recebe valor, chave, recebedor e prazo (`HOTEL_PIX_PRAZO_HORAS`, padrão 24). Prazo vencido
+     aparece em vermelho; a recepção cancela.
+   - **PIX recebido: confirmar e enviar código** (aguardando pagamento): só depois de ver o PIX no
+     **extrato do banco** (comprovante pode ser falso). A recepção lança a reserva no Newhotel com o
+     pagamento antecipado (cód. 88) e digita o **ID do PIX** e o **nº da reserva**. Status
+     `confirmada`, emite `custom.reserva.criada` e manda o código com as instruções do totem.
+   - **Salvar nº** (reserva já confirmada): corrige o nº do sistema do hotel e emite
+     `custom.reserva.atualizada`. Sem esse nº, o totem manda o hóspede para a recepção.
+   - **Recusar** (pendente): avisa o hóspede (sem código).
+   - **Cancelar** (qualquer status ativo): emite `custom.reserva.cancelada` e avisa o hóspede.
+     Estorno de PIX já pago é feito pela recepção no banco.
+   A troca de status é atômica: dois cliques simultâneos não geram dois eventos.
+
+Eventos: `custom.reserva.pedido` (pedido novo, para avisar a equipe via n8n),
+`custom.reserva.criada`, `custom.reserva.atualizada`, `custom.reserva.cancelada`. Payload de
+`reserva.criada`/`atualizada`:
+`{codigo, origem:"chatbot", nome, telefone, email, checkin, checkout, adultos, criancas, tipoQuarto, observacoes, reservaPms, pagamento}`
+(`reservaPms` = nº da reserva no sistema do hotel; o robô do totem procura a reserva por ele.
+`pagamento` = `{forma:"pix", valorCentavos, pagoEm, referencia}` ou `null`).
+
+API (escopo `reservations`):
+
+| Método | Rota |
+| --- | --- |
+| GET | `/api/bridge/v1/reservations?status=pendente,aguardando_pagamento,confirmada&desde=<ISO>` |
+| GET | `/api/bridge/v1/reservations/:codigo` |
+| POST | `/api/bridge/v1/reservations/:codigo` `{decision:"approve"|"confirm"|"decline"|"cancel", message?, notifyGuest?, reservaPms?, valorCentavos?, pixId?}` (`approve` exige `valorCentavos`; `confirm` exige `pixId`) |
+| PATCH | `/api/bridge/v1/reservations/:codigo` `{reservaPms}` (pendente, aguardando pagamento ou confirmada) |
+
+Ligação com o Hotel Bridge (use os dois juntos):
+- **Sincronização (recomendado)**: crie uma API key com escopo `reservations` e configure no Hotel
+  Bridge (`CHATBOT_URL`, `CHATBOT_API_KEY`). Ele consulta `?desde=` a cada minuto: funciona sem abrir
+  portas e recupera o que foi confirmado enquanto o PC da recepção estava desligado.
+- **Webhook (instantâneo)**: webhook de saída para `https://<hotel-bridge>/ingest/bridge`, filtro
+  `custom.reserva.*`. Exige endereço HTTPS público (ex.: Cloudflare Tunnel) e tem uma tentativa só.
+
+## 9. Segurança (resumo)
 
 - Ações sensíveis no chat (enviar WhatsApp, executar job, criar automação) exigem **aprovação** do usuário.
 - Bridge restrito a contas registradas; convidados não acessam.
@@ -187,7 +250,7 @@ Proteções: caminhos relativos sem `..`, verificação de symlink para fora do 
 - Webhooks de saída: HMAC + bloqueio de hosts privados em produção (SSRF).
 - Rate limit por chave/agente (Redis).
 
-## 9. Deploy
+## 10. Deploy
 
 - **Vercel**: funciona (o long-polling do agente usa ~20s por requisição, dentro de `maxDuration=30`).
   Atenção ao custo de invocações com muitos agentes; ajuste o intervalo se necessário.
@@ -196,7 +259,7 @@ Proteções: caminhos relativos sem `..`, verificação de symlink para fora do 
 
 Fluxo: código → git → servidor → `pnpm build` (roda migrações) → PM2 reload → Nginx → navegador.
 
-## 10. Limitações conhecidas / próximos passos
+## 11. Limitações conhecidas / próximos passos
 
 - Envio de templates, mídia (imagem/áudio/documento) e botões interativos no WhatsApp.
 - Retentativas automáticas de webhooks de saída (hoje: 1 tentativa, 10s de timeout, registrado em log).

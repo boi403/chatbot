@@ -23,6 +23,15 @@ import {
   updateWhatsAppAccount,
 } from "@/lib/bridge/queries";
 import {
+  amountSchema,
+  paymentRefSchema,
+  pmsNumberSchema,
+} from "@/lib/bridge/reservation-rules";
+import {
+  decideReservation,
+  setPmsReservationNumber,
+} from "@/lib/bridge/reservations";
+import {
   automationActionSchema,
   automationConditionsSchema,
 } from "@/lib/bridge/schemas";
@@ -218,15 +227,36 @@ export async function createWhatsAppAccountAction(
 export async function updateWhatsAppAccountAction(
   projectId: string,
   accountId: string,
-  patch: { aiAutoReply?: boolean; aiSystemPrompt?: string; active?: boolean }
+  patch: {
+    aiAutoReply?: boolean;
+    aiSystemPrompt?: string;
+    active?: boolean;
+    reservationsEnabled?: boolean;
+    pixKey?: string;
+    pixHolder?: string;
+  }
 ) {
   return await run(async () => {
     const project = await requireOwner(projectId);
     const data = z
       .object({
         aiAutoReply: z.boolean().optional(),
+        reservationsEnabled: z.boolean().optional(),
         aiSystemPrompt: z.string().max(8000).optional(),
         active: z.boolean().optional(),
+        // Chave PIX é pública (vai para o hóspede); vazio apaga.
+        pixKey: z
+          .string()
+          .trim()
+          .max(140)
+          .optional()
+          .transform((v) => (v === "" ? null : v)),
+        pixHolder: z
+          .string()
+          .trim()
+          .max(100)
+          .optional()
+          .transform((v) => (v === "" ? null : v)),
       })
       .parse(patch);
     await updateWhatsAppAccount(accountId, project.id, data);
@@ -305,5 +335,63 @@ export async function deleteAutomationAction(
   return await run(async () => {
     const project = await requireOwner(projectId);
     await deleteAutomation(automationId, project.id);
+  });
+}
+
+export async function decideReservationAction(input: {
+  projectId: string;
+  code: string;
+  decision: "approve" | "confirm" | "decline" | "cancel";
+  message?: string;
+  pmsNumber?: string;
+  /** Valor em reais digitado na recepção (ex.: "350,00"). */
+  amount?: string;
+  paymentRef?: string;
+}) {
+  return await run(async () => {
+    const project = await requireOwner(input.projectId);
+    const session = await auth();
+    const data = z
+      .object({
+        code: z.string().trim().min(3).max(20),
+        decision: z.enum(["approve", "confirm", "decline", "cancel"]),
+        message: z.string().max(1000).optional(),
+        pmsNumber: pmsNumberSchema.optional(),
+        amount: amountSchema.optional(),
+        paymentRef: paymentRefSchema.optional(),
+      })
+      .parse(input);
+    const result = await decideReservation({
+      projectId: project.id,
+      code: data.code,
+      decision: data.decision,
+      actor: `user:${session?.user?.id ?? "?"}`,
+      message: data.message,
+      pmsNumber: data.pmsNumber,
+      amountCents: data.amount,
+      paymentRef: data.paymentRef,
+    });
+    return { notified: result.notified, notifyError: result.notifyError };
+  });
+}
+
+export async function setPmsReservationNumberAction(input: {
+  projectId: string;
+  code: string;
+  pmsNumber: string;
+}) {
+  return await run(async () => {
+    const project = await requireOwner(input.projectId);
+    const data = z
+      .object({
+        code: z.string().trim().min(3).max(20),
+        pmsNumber: pmsNumberSchema,
+      })
+      .parse(input);
+    await setPmsReservationNumber({
+      projectId: project.id,
+      code: data.code,
+      pmsNumber: data.pmsNumber,
+    });
   });
 }

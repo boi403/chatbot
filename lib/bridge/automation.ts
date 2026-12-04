@@ -23,6 +23,8 @@ import {
   listRecentMessages,
   setConversationAi,
 } from "./queries";
+import { hotelToday } from "./reservation-rules";
+import { reservationSystemPrompt, reservationTools } from "./reservations";
 
 export type AutomationContext = {
   projectId: string;
@@ -237,6 +239,12 @@ export async function replyWithAi(input: {
   const reply = await generateWhatsAppReply({
     systemPrompt: input.systemPrompt ?? account.aiSystemPrompt,
     history,
+    ...(account.reservationsEnabled
+      ? {
+          tools: reservationTools({ account, conversation }),
+          extraSystem: reservationSystemPrompt(hotelToday()),
+        }
+      : {}),
   });
   if (!reply?.text) {
     return false;

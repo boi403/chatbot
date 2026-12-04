@@ -32,6 +32,7 @@ export const API_KEY_SCOPES = [
   "whatsapp:read",
   "agents",
   "events",
+  "reservations",
 ] as const;
 
 export type ApiKeyScope = (typeof API_KEY_SCOPES)[number];
@@ -473,7 +474,15 @@ export async function updateWhatsAppAccount(
   id: string,
   projectId: string,
   patch: Partial<
-    Pick<WhatsAppAccount, "aiAutoReply" | "aiSystemPrompt" | "active">
+    Pick<
+      WhatsAppAccount,
+      | "aiAutoReply"
+      | "aiSystemPrompt"
+      | "active"
+      | "reservationsEnabled"
+      | "pixKey"
+      | "pixHolder"
+    >
   >
 ) {
   await db
