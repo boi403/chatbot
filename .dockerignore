@@ -1,0 +1,14 @@
+node_modules
+.next
+.git
+.env
+.env.*
+!.env.example
+tests
+playwright-report
+test-results
+packages/bridge-agent/agent.config.json
+packages/bridge-agent/workspace
+deploy/backups
+*.log
+tsconfig.tsbuildinfo

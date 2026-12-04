@@ -1,0 +1,33 @@
+# Caddy obtém e renova o certificado HTTPS (Let's Encrypt) sozinho.
+{
+	email {$ACME_EMAIL}
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	# IP real do cliente para o rate limit (sobrescreve qualquer valor enviado pelo cliente).
+	reverse_proxy app:3000 {
+		header_up X-Real-IP {remote_host}
+		# Long-polling dos agentes (~20s) e streaming do chat.
+		transport http {
+			read_timeout 120s
+		}
+		flush_interval -1
+	}
+
+	request_body {
+		max_size 20MB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+}
+
+# Sites extras (ex.: Evolution API). O deploy/init-env.sh cria
+# deploy/caddy-sites/evolution.caddy quando EVOLUTION_DOMAIN é definido.
+import /etc/caddy/sites/*.caddy

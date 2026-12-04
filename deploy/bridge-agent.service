@@ -1,0 +1,28 @@
+# [VPS/LINUX] Agente do Bridge rodando direto no host (para executar comandos/arquivos da VPS).
+# Instalação:
+#   sudo cp deploy/bridge-agent.service /etc/systemd/system/
+#   sudo nano /etc/systemd/system/bridge-agent.service   # ajuste User, caminhos e token
+#   sudo systemctl daemon-reload && sudo systemctl enable --now bridge-agent
+#   journalctl -u bridge-agent -f
+[Unit]
+Description=Bridge Agent (chatbot)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=deploy
+WorkingDirectory=/opt/chatbot/packages/bridge-agent
+Environment=BRIDGE_URL=https://bot.seudominio.com
+Environment=BRIDGE_AGENT_TOKEN=bra_COLOQUE_O_TOKEN_AQUI
+Environment=BRIDGE_AGENT_CONFIG=/opt/chatbot/packages/bridge-agent/agent.config.json
+ExecStart=/usr/bin/node agent.mjs
+Restart=always
+RestartSec=5
+# Endurecimento: o agente só enxerga o que for liberado.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target
