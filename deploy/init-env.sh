@@ -36,6 +36,14 @@ BRIDGE_ENCRYPTION_KEY=$(rand)
 BRIDGE_AI_MODEL=
 WHATSAPP_GRAPH_VERSION=v23.0
 
+# Empresa de agentes: segredo do agendador (serviço "scheduler" do docker-compose)
+CRON_SECRET=$(hex)
+COMPANY_AI_MODEL=
+COMPANY_MAX_AGENTS_PER_TICK=4
+# Relatório por e-mail (opcional): conta em resend.com com domínio verificado
+RESEND_API_KEY=
+REPORT_EMAIL_FROM=
+
 # Opcional: upload de arquivos no chat usa Vercel Blob (funciona fora da Vercel com token).
 BLOB_READ_WRITE_TOKEN=
 

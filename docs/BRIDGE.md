@@ -194,7 +194,12 @@ Proteções: caminhos relativos sem `..`, verificação de symlink para fora do 
 - **Vercel**: também funciona; o long-polling do agente usa ~20s por requisição, dentro de
   `maxDuration=30`. Com muitos agentes o custo de invocações cresce.
 
-## 10. Limitações conhecidas / próximos passos
+## 10. Empresa de agentes
+
+Equipe de agentes de IA autônomos por projeto (gerente, dev, QA, DevOps, atendimento, analista),
+com quadro de tarefas, aprovações e relatório semanal: veja [EMPRESA.md](EMPRESA.md).
+
+## 11. Limitações conhecidas / próximos passos
 
 - Envio de templates, mídia (imagem/áudio/documento) e botões interativos no WhatsApp.
 - Retentativas automáticas de webhooks de saída (hoje: 1 tentativa, 10s de timeout, registrado em log).

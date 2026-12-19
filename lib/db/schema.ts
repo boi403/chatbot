@@ -1,6 +1,7 @@
 import type { InferSelectModel } from "drizzle-orm";
 import {
   boolean,
+  doublePrecision,
   foreignKey,
   index,
   integer,
@@ -473,3 +474,315 @@ export const bridgeEvent = pgTable(
 );
 
 export type BridgeEvent = InferSelectModel<typeof bridgeEvent>;
+
+/* -------------------------------------------------------------------------- */
+/*                         EMPRESA (agentes de IA)                            */
+/*  Uma "empresa" por projeto do Bridge: agentes de IA com função própria     */
+/*  (gerente, dev, QA, DevOps, atendimento, analista) que trabalham sozinhos  */
+/*  em ciclos agendados, coordenados por um quadro de tarefas compartilhado,  */
+/*  com orçamento, aprovação para ações sensíveis e relatório semanal.        */
+/* -------------------------------------------------------------------------- */
+
+export const companyAgentRoles = [
+  "manager",
+  "developer",
+  "qa",
+  "devops",
+  "support",
+  "analyst",
+  "custom",
+] as const;
+
+export type CompanyAgentRole = (typeof companyAgentRoles)[number];
+
+export const companySettings = pgTable("CompanySettings", {
+  projectId: uuid("projectId")
+    .primaryKey()
+    .notNull()
+    .references(() => bridgeProject.id, { onDelete: "cascade" }),
+  /** Chave geral: false = nenhum agente do projeto roda. */
+  enabled: boolean("enabled").notNull().default(false),
+  /** Missão/contexto da empresa, entra no prompt de todos os agentes. */
+  mission: text("mission"),
+  /** Teto semanal de tokens somando todos os agentes (0 = sem teto). */
+  weeklyTokenBudget: integer("weeklyTokenBudget").notNull().default(2_000_000),
+  timezone: varchar("timezone", { length: 64 })
+    .notNull()
+    .default("America/Sao_Paulo"),
+  /** 0 = domingo ... 6 = sábado */
+  reportWeekday: integer("reportWeekday").notNull().default(1),
+  reportHour: integer("reportHour").notNull().default(8),
+  reportWhatsappAccountId: uuid("reportWhatsappAccountId").references(
+    () => whatsappAccount.id,
+    { onDelete: "set null" }
+  ),
+  reportWhatsappTo: varchar("reportWhatsappTo", { length: 32 }),
+  reportEmail: varchar("reportEmail", { length: 255 }),
+  /** Também usado para alertas urgentes (escalate) e avisos de aprovação. */
+  notifyApprovals: boolean("notifyApprovals").notNull().default(true),
+  lastReportAt: timestamp("lastReportAt"),
+  updatedAt: timestamp("updatedAt").notNull().defaultNow(),
+});
+
+export type CompanySettings = InferSelectModel<typeof companySettings>;
+
+export const companyAgent = pgTable(
+  "CompanyAgent",
+  {
+    id: uuid("id").primaryKey().notNull().defaultRandom(),
+    projectId: uuid("projectId")
+      .notNull()
+      .references(() => bridgeProject.id, { onDelete: "cascade" }),
+    name: varchar("name", { length: 100 }).notNull(),
+    role: varchar("role", { enum: companyAgentRoles }).notNull(),
+    instructions: text("instructions").notNull(),
+    model: varchar("model", { length: 128 }),
+    /** Ferramentas que o agente pode usar. */
+    tools: json("tools").$type<string[]>().notNull(),
+    /** Ferramentas com efeito externo que rodam sem pedir aprovação. */
+    autoApprove: json("autoApprove").$type<string[]>().notNull(),
+    /** Computador (BridgeAgent) onde executa comandos/arquivos. */
+    computerId: uuid("computerId").references(() => bridgeAgent.id, {
+      onDelete: "set null",
+    }),
+    whatsappAccountId: uuid("whatsappAccountId").references(
+      () => whatsappAccount.id,
+      { onDelete: "set null" }
+    ),
+    intervalMinutes: integer("intervalMinutes").notNull().default(60),
+    weeklyTokenBudget: integer("weeklyTokenBudget").notNull().default(500_000),
+    maxSteps: integer("maxSteps").notNull().default(12),
+    enabled: boolean("enabled").notNull().default(true),
+    nextRunAt: timestamp("nextRunAt").notNull().defaultNow(),
+    /** Lease: impede duas execuções simultâneas do mesmo agente. */
+    lockedUntil: timestamp("lockedUntil"),
+    lastRunAt: timestamp("lastRunAt"),
+    createdAt: timestamp("createdAt").notNull().defaultNow(),
+  },
+  (table) => ({
+    projectIdx: index("CompanyAgent_projectId_idx").on(table.projectId),
+    dueIdx: index("CompanyAgent_due_idx").on(table.enabled, table.nextRunAt),
+  })
+);
+
+export type CompanyAgent = InferSelectModel<typeof companyAgent>;
+
+export const companyTaskStatus = [
+  "todo",
+  "doing",
+  "review",
+  "blocked",
+  "done",
+  "cancelled",
+] as const;
+
+export type CompanyTaskStatus = (typeof companyTaskStatus)[number];
+
+export const companyTask = pgTable(
+  "CompanyTask",
+  {
+    id: uuid("id").primaryKey().notNull().defaultRandom(),
+    projectId: uuid("projectId")
+      .notNull()
+      .references(() => bridgeProject.id, { onDelete: "cascade" }),
+    title: varchar("title", { length: 200 }).notNull(),
+    description: text("description"),
+    status: varchar("status", { enum: companyTaskStatus })
+      .notNull()
+      .default("todo"),
+    /** 1 = urgente ... 5 = baixa */
+    priority: integer("priority").notNull().default(3),
+    assigneeId: uuid("assigneeId").references(() => companyAgent.id, {
+      onDelete: "set null",
+    }),
+    /** "user:<id>" | "agent:<id>" */
+    createdBy: varchar("createdBy", { length: 128 }).notNull(),
+    result: text("result"),
+    createdAt: timestamp("createdAt").notNull().defaultNow(),
+    updatedAt: timestamp("updatedAt").notNull().defaultNow(),
+    completedAt: timestamp("completedAt"),
+  },
+  (table) => ({
+    projectStatusIdx: index("CompanyTask_project_status_idx").on(
+      table.projectId,
+      table.status
+    ),
+    assigneeIdx: index("CompanyTask_assignee_status_idx").on(
+      table.assigneeId,
+      table.status
+    ),
+  })
+);
+
+export type CompanyTask = InferSelectModel<typeof companyTask>;
+
+export const companyRunStatus = [
+  "running",
+  "succeeded",
+  "failed",
+  "skipped",
+] as const;
+
+export const companyRun = pgTable(
+  "CompanyRun",
+  {
+    id: uuid("id").primaryKey().notNull().defaultRandom(),
+    projectId: uuid("projectId")
+      .notNull()
+      .references(() => bridgeProject.id, { onDelete: "cascade" }),
+    agentId: uuid("agentId")
+      .notNull()
+      .references(() => companyAgent.id, { onDelete: "cascade" }),
+    /** schedule | manual | task | approval */
+    trigger: varchar("trigger", { length: 32 }).notNull(),
+    status: varchar("status", { enum: companyRunStatus })
+      .notNull()
+      .default("running"),
+    summary: text("summary"),
+    steps: integer("steps").notNull().default(0),
+    inputTokens: integer("inputTokens").notNull().default(0),
+    outputTokens: integer("outputTokens").notNull().default(0),
+    /** Custo informado pelo AI Gateway, quando disponível. */
+    costUsd: doublePrecision("costUsd"),
+    error: text("error"),
+    startedAt: timestamp("startedAt").notNull().defaultNow(),
+    finishedAt: timestamp("finishedAt"),
+  },
+  (table) => ({
+    agentIdx: index("CompanyRun_agent_startedAt_idx").on(
+      table.agentId,
+      table.startedAt
+    ),
+    projectIdx: index("CompanyRun_project_startedAt_idx").on(
+      table.projectId,
+      table.startedAt
+    ),
+  })
+);
+
+export type CompanyRun = InferSelectModel<typeof companyRun>;
+
+export const companyActivity = pgTable(
+  "CompanyActivity",
+  {
+    id: uuid("id").primaryKey().notNull().defaultRandom(),
+    projectId: uuid("projectId")
+      .notNull()
+      .references(() => bridgeProject.id, { onDelete: "cascade" }),
+    agentId: uuid("agentId").references(() => companyAgent.id, {
+      onDelete: "set null",
+    }),
+    runId: uuid("runId").references(() => companyRun.id, {
+      onDelete: "set null",
+    }),
+    /** progress | tool | task | approval | alert | error | report | system */
+    kind: varchar("kind", { length: 32 }).notNull(),
+    title: varchar("title", { length: 300 }).notNull(),
+    detail: json("detail"),
+    createdAt: timestamp("createdAt").notNull().defaultNow(),
+  },
+  (table) => ({
+    projectIdx: index("CompanyActivity_project_createdAt_idx").on(
+      table.projectId,
+      table.createdAt
+    ),
+  })
+);
+
+export type CompanyActivity = InferSelectModel<typeof companyActivity>;
+
+export const companyApprovalStatus = [
+  "pending",
+  "approved",
+  "rejected",
+  "executed",
+  "failed",
+  "expired",
+] as const;
+
+export const companyApproval = pgTable(
+  "CompanyApproval",
+  {
+    id: uuid("id").primaryKey().notNull().defaultRandom(),
+    projectId: uuid("projectId")
+      .notNull()
+      .references(() => bridgeProject.id, { onDelete: "cascade" }),
+    agentId: uuid("agentId")
+      .notNull()
+      .references(() => companyAgent.id, { onDelete: "cascade" }),
+    runId: uuid("runId").references(() => companyRun.id, {
+      onDelete: "set null",
+    }),
+    tool: varchar("tool", { length: 64 }).notNull(),
+    args: json("args").notNull(),
+    reason: text("reason"),
+    status: varchar("status", { enum: companyApprovalStatus })
+      .notNull()
+      .default("pending"),
+    result: json("result"),
+    decidedBy: varchar("decidedBy", { length: 128 }),
+    decidedAt: timestamp("decidedAt"),
+    expiresAt: timestamp("expiresAt").notNull(),
+    createdAt: timestamp("createdAt").notNull().defaultNow(),
+  },
+  (table) => ({
+    projectStatusIdx: index("CompanyApproval_project_status_idx").on(
+      table.projectId,
+      table.status
+    ),
+  })
+);
+
+export type CompanyApproval = InferSelectModel<typeof companyApproval>;
+
+export const companyNote = pgTable(
+  "CompanyNote",
+  {
+    id: uuid("id").primaryKey().notNull().defaultRandom(),
+    projectId: uuid("projectId")
+      .notNull()
+      .references(() => bridgeProject.id, { onDelete: "cascade" }),
+    /** null = memória compartilhada da empresa */
+    agentId: uuid("agentId").references(() => companyAgent.id, {
+      onDelete: "cascade",
+    }),
+    key: varchar("key", { length: 100 }).notNull(),
+    content: text("content").notNull(),
+    updatedAt: timestamp("updatedAt").notNull().defaultNow(),
+  },
+  (table) => ({
+    keyIdx: uniqueIndex("CompanyNote_project_agent_key_idx").on(
+      table.projectId,
+      table.agentId,
+      table.key
+    ),
+  })
+);
+
+export type CompanyNote = InferSelectModel<typeof companyNote>;
+
+export const companyReport = pgTable(
+  "CompanyReport",
+  {
+    id: uuid("id").primaryKey().notNull().defaultRandom(),
+    projectId: uuid("projectId")
+      .notNull()
+      .references(() => bridgeProject.id, { onDelete: "cascade" }),
+    periodStart: timestamp("periodStart").notNull(),
+    periodEnd: timestamp("periodEnd").notNull(),
+    summary: text("summary").notNull(),
+    content: text("content").notNull(),
+    stats: json("stats").notNull(),
+    /** { whatsapp?: "sent" | "erro: ...", email?: ... } */
+    deliveries: json("deliveries").$type<Record<string, string>>().notNull(),
+    createdAt: timestamp("createdAt").notNull().defaultNow(),
+  },
+  (table) => ({
+    projectIdx: index("CompanyReport_project_createdAt_idx").on(
+      table.projectId,
+      table.createdAt
+    ),
+  })
+);
+
+export type CompanyReport = InferSelectModel<typeof companyReport>;
