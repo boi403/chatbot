@@ -70,6 +70,28 @@ services:
       - "127.0.0.1:${APP_PORT:-3000}:3000"
     logging: *logging
 
+  scheduler:
+    # Acorda os agentes da empresa e envia relatórios semanais (a cada 5 min).
+    # Só chama a rota interna; não expõe porta nenhuma.
+    image: alpine:3.20
+    restart: unless-stopped
+    # Só o segredo necessário (não recebe o .env.production inteiro).
+    environment:
+      CRON_SECRET: ${CRON_SECRET:-}
+    command:
+      - sh
+      - -c
+      - |
+        if [ -z "$$CRON_SECRET" ]; then echo "CRON_SECRET vazio: agendador parado"; sleep infinity; fi
+        sleep 30
+        while true; do
+          wget -q -O - -T 900 --header "Authorization: Bearer $$CRON_SECRET" http://app:3000/api/company/cron || echo "tick falhou"
+          echo
+          sleep 300
+        done
+    depends_on: [app]
+    logging: *logging
+
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped

@@ -19,13 +19,14 @@ export async function proxy(request: NextRequest) {
   }
 
   /*
-   * Bridge (API para outros projetos/agentes) e webhooks do WhatsApp usam
-   * autenticação própria (API key, token de agente, assinatura HMAC),
-   * então não passam pelo login de sessão.
+   * Bridge (API para outros projetos/agentes), webhooks do WhatsApp e o
+   * agendador da empresa usam autenticação própria (API key, token de
+   * agente, assinatura HMAC, CRON_SECRET), então não passam pelo login.
    */
   if (
     pathname.startsWith("/api/bridge/") ||
-    pathname.startsWith("/api/whatsapp/webhook/")
+    pathname.startsWith("/api/whatsapp/webhook/") ||
+    pathname === "/api/company/cron"
   ) {
     return NextResponse.next();
   }
