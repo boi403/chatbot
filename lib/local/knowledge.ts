@@ -165,12 +165,18 @@ export async function searchKnowledge(query: string, repo?: string) {
   }
 
   const perDocument = new Map<string, number>();
-  const results: Row[] = [];
+  const results: (Omit<Row, "line"> & { line?: number; page?: number })[] = [];
   for (const row of rows) {
     const count = perDocument.get(row.path) ?? 0;
     if (count < MAX_PER_DOCUMENT && results.length < MAX_RESULTS) {
       perDocument.set(row.path, count + 1);
-      results.push(row);
+      const { line, ...rest } = row;
+      // Em PDFs a coluna line guarda o número da página.
+      results.push(
+        row.path.toLowerCase().endsWith(".pdf")
+          ? { ...rest, page: line }
+          : { ...rest, line }
+      );
     }
   }
   return { matchedAllTerms, results };

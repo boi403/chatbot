@@ -195,7 +195,10 @@ function PureMultimodalInput({
 
       if (response.ok) {
         const data = await response.json();
-        const { url, pathname, contentType } = data;
+        const { url, pathname, contentType, warning } = data;
+        if (warning) {
+          toast.warning(warning);
+        }
 
         return {
           url,

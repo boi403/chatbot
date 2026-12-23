@@ -95,7 +95,10 @@ const PurePreviewMessage = ({
               {attachmentsFromMessage.map((attachment) => (
                 <PreviewAttachment
                   attachment={{
-                    name: attachment.filename ?? "file",
+                    name:
+                      attachment.filename ??
+                      (attachment as { name?: string }).name ??
+                      "file",
                     contentType: attachment.mediaType,
                     url: attachment.url,
                   }}

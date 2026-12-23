@@ -17,7 +17,7 @@
     "db:pull": "drizzle-kit pull",
     "db:check": "drizzle-kit check",
     "db:up": "drizzle-kit up",
-    "test:unit": "tsx --test tests/unit/workspace.test.ts tests/unit/knowledge.test.ts",
+    "test:unit": "tsx --test tests/unit/workspace.test.ts tests/unit/knowledge.test.ts tests/unit/pdf.test.ts",
     "test": "export PLAYWRIGHT=True && pnpm exec playwright test"
   },
   "dependencies": {
@@ -99,6 +99,7 @@
     "swr": "^2.2.5",
     "tailwind-merge": "^2.5.2",
     "tailwindcss-animate": "^1.0.7",
+    "unpdf": "^3.1.0",
     "use-stick-to-bottom": "^1.1.1",
     "usehooks-ts": "^3.1.0",
     "zod": "^3.25.76"

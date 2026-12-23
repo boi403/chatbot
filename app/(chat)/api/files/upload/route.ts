@@ -3,6 +3,43 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { auth } from "@/app/(auth)/auth";
+import {
+  getWorkspaceRoot,
+  isLocalMode,
+  isTrustedLocalRequest,
+} from "@/lib/local/mode";
+import {
+  attachmentUrl,
+  MAX_PDF_BYTES,
+  savePdfAttachment,
+} from "@/lib/local/pdf";
+
+async function uploadLocalPdf(file: File) {
+  if (file.size > MAX_PDF_BYTES) {
+    return NextResponse.json(
+      { error: "PDF grande demais (limite de 50 MB)" },
+      { status: 400 }
+    );
+  }
+  try {
+    const saved = await savePdfAttachment(
+      getWorkspaceRoot(),
+      file.name,
+      new Uint8Array(await file.arrayBuffer())
+    );
+    return NextResponse.json({
+      url: attachmentUrl(saved.path),
+      pathname: saved.path,
+      contentType: "application/pdf",
+      warning: saved.warning,
+    });
+  } catch (error) {
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : "Falha ao ler o PDF" },
+      { status: 400 }
+    );
+  }
+}
 
 // Use Blob instead of File since File is not available in Node.js environment
 const FileSchema = z.object({
@@ -24,6 +61,11 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
+  const localMode = isLocalMode();
+  if (localMode && !isTrustedLocalRequest(request)) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+
   if (request.body === null) {
     return new Response("Request body is empty", { status: 400 });
   }
@@ -34,6 +76,10 @@ export async function POST(request: Request) {
 
     if (!file) {
       return NextResponse.json({ error: "No file uploaded" }, { status: 400 });
+    }
+
+    if (localMode && file instanceof File && file.type === "application/pdf") {
+      return await uploadLocalPdf(file);
     }
 
     const validatedFile = FileSchema.safeParse({ file });

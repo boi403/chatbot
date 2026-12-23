@@ -48,7 +48,7 @@ function getScriptedParts(prompt: MockPrompt) {
     const outputs = last.content.map((part) => part.output);
     return { text: `Resultado: ${JSON.stringify(outputs)}` };
   }
-  const command = TOOL_COMMAND_REGEX.exec(last.content[0]?.text ?? "");
+  const command = TOOL_COMMAND_REGEX.exec(last.content.at(-1)?.text ?? "");
   return command ? { toolName: command[1], input: command[2] } : null;
 }
 

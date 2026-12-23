@@ -40,6 +40,7 @@ import {
   isLocalMode,
   isTrustedLocalRequest,
 } from "@/lib/local/mode";
+import { attachmentPath } from "@/lib/local/pdf";
 import { readInstructions } from "@/lib/local/workspace";
 import { checkIpRateLimit } from "@/lib/ratelimit";
 import type { ChatMessage } from "@/lib/types";
@@ -164,7 +165,21 @@ export async function POST(request: Request) {
       (selectedChatModel.includes("reasoning") &&
         !selectedChatModel.includes("non-reasoning"));
 
-    const modelMessages = await convertToModelMessages(uiMessages);
+    // PDFs locais viram uma referência: o modelo lê as páginas que precisar.
+    const modelMessages = await convertToModelMessages(
+      uiMessages.map((uiMessage) => ({
+        ...uiMessage,
+        parts: uiMessage.parts.map((part) => {
+          const pdfPath = part.type === "file" && attachmentPath(part.url);
+          return pdfPath
+            ? {
+                type: "text" as const,
+                text: `[PDF anexado: ${pdfPath}. Leia com workspaceReadPdf antes de responder.]`,
+              }
+            : part;
+        }),
+      }))
+    );
 
     const workspaceRoot = getWorkspaceRoot();
     const localContext = localMode

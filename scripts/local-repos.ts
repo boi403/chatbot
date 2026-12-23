@@ -1,29 +1,37 @@
 /**
- * `pnpm local:repos`: baixa os repositórios de local.repos.json na pasta de
- * trabalho e indexa os textos (.md) para a busca do chat. Pode ser repetido:
+ * `pnpm local:repos [pasta]`: baixa os repositórios de local.repos.json na pasta de
+ * trabalho e indexa os textos (.md e .pdf) para a busca do chat. Pode ser repetido:
  * não altera um repositório já clonado, apenas refaz o índice.
  *
  * - paths: baixa só estas pastas (para repositórios gigantes);
- * - index: pastas/arquivos .md que entram na busca.
+ * - index: pastas/arquivos .md e .pdf que entram na busca;
+ * - sem url: pasta sua (ex.: documentos), apenas indexada.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import {
   ensureKnowledgeSchema,
   getKnowledgeSql,
+  type ParsedDocument,
   parseDocument,
 } from "../lib/local/knowledge";
 import { getWorkspaceRoot } from "../lib/local/mode";
+import { extractPdfPages, pdfChunks } from "../lib/local/pdf";
 import { resolveInside } from "../lib/local/workspace";
 
 const BATCH_SIZE = 500;
+const DOCUMENT_REGEX = /\.(md|pdf)$/i;
+const PDF_REGEX = /\.pdf$/i;
 
 const configSchema = z.array(
   z.object({
-    url: z.string().regex(/^(https:\/\/|git@)/),
+    url: z
+      .string()
+      .regex(/^(https:\/\/|git@)/)
+      .optional(),
     folder: z.string().regex(/^\w[\w.-]*$/),
     paths: z.array(z.string()).optional(),
     index: z.array(z.string()).optional(),
@@ -41,7 +49,7 @@ function git(args: string[], input?: string) {
   }
 }
 
-function clone(repo: RepoConfig, target: string) {
+function clone(repo: RepoConfig & { url: string }, target: string) {
   // core.longpaths: há caminhos longos demais para o padrão do Windows.
   const base = ["-c", "core.longpaths=true", "clone"];
   if (!repo.paths) {
@@ -66,7 +74,7 @@ function clone(repo: RepoConfig, target: string) {
   git(["-C", target, "checkout"]);
 }
 
-async function* markdownFiles(target: string): AsyncGenerator<string> {
+async function* documentFiles(target: string): AsyncGenerator<string> {
   if ((await stat(target)).isFile()) {
     yield target;
     return;
@@ -78,10 +86,40 @@ async function* markdownFiles(target: string): AsyncGenerator<string> {
     }
     const full = path.join(target, entry.name);
     if (entry.isDirectory()) {
-      yield* markdownFiles(full);
-    } else if (entry.isFile() && entry.name.endsWith(".md")) {
+      yield* documentFiles(full);
+    } else if (entry.isFile() && DOCUMENT_REGEX.test(entry.name)) {
       yield full;
     }
+  }
+}
+
+async function loadDocument(
+  file: string,
+  relative: string
+): Promise<ParsedDocument | null> {
+  if (!PDF_REGEX.test(file)) {
+    const text = (await readFile(file, "utf8")).replaceAll("\0", "");
+    return parseDocument(text, relative);
+  }
+  try {
+    const chunks = pdfChunks(await extractPdfPages(await readFile(file)));
+    if (chunks.length === 0) {
+      console.warn(`[repos]   ${relative}: PDF sem texto (escaneado), pulado.`);
+      return null;
+    }
+    const title = path.basename(file).replace(PDF_REGEX, "");
+    return {
+      title: title.replaceAll(/[-_]+/g, " "),
+      summary: "",
+      revoked: false,
+      version: "PDF",
+      source: "",
+      chunks,
+    };
+  } catch (error) {
+    // Um PDF com defeito não pode derrubar a indexação dos demais.
+    console.warn(`[repos]   ${relative}: ${(error as Error).message}, pulado.`);
+    return null;
   }
 }
 
@@ -110,10 +148,13 @@ async function indexRepo(root: string, repo: RepoConfig) {
     };
     for (const entry of repo.index ?? []) {
       const start = await resolveInside(root, `${repo.folder}/${entry}`);
-      for await (const file of markdownFiles(start)) {
+      for await (const file of documentFiles(start)) {
         const relative = path.relative(root, file).split(path.sep).join("/");
-        const text = (await readFile(file, "utf8")).replaceAll("\0", "");
-        const { chunks, ...meta } = parseDocument(text, relative);
+        const document = await loadDocument(file, relative);
+        if (!document) {
+          continue;
+        }
+        const { chunks, ...meta } = document;
         for (const chunk of chunks) {
           batch.push({ path: relative, ...meta, ...chunk });
           if (batch.length >= BATCH_SIZE) {
@@ -134,17 +175,23 @@ async function indexRepo(root: string, repo: RepoConfig) {
 
 async function main() {
   const root = getWorkspaceRoot();
-  const repos = configSchema.parse(
-    JSON.parse(await readFile("local.repos.json", "utf8"))
-  );
+  const only = process.argv[2];
+  const repos = configSchema
+    .parse(JSON.parse(await readFile("local.repos.json", "utf8")))
+    .filter((repo) => !only || repo.folder === only);
+  if (repos.length === 0) {
+    throw new Error(`"${only}" não está em local.repos.json`);
+  }
   await ensureKnowledgeSchema(getKnowledgeSql());
   for (const repo of repos) {
     const target = path.join(root, repo.folder);
     if (existsSync(target)) {
       console.log(`[repos] ${repo.folder}: já existe, mantido como está.`);
-    } else {
+    } else if (repo.url) {
       console.log(`[repos] ${repo.folder}: baixando...`);
-      clone(repo, target);
+      clone({ ...repo, url: repo.url }, target);
+    } else {
+      mkdirSync(target, { recursive: true });
     }
     if (repo.index) {
       console.log(`[repos] ${repo.folder}: indexando para a busca...`);

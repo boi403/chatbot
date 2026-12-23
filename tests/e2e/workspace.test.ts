@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { expect, type Page, test } from "@playwright/test";
+import { makePdf } from "../make-pdf";
 
 // Rode com: CHATBOT_LOCAL_MODE=true LOCAL_WORKSPACE_DIR=<pasta temporária>
 const root = process.env.LOCAL_WORKSPACE_DIR ?? "";
@@ -72,5 +73,30 @@ test.describe("Pasta de trabalho", () => {
       },
     });
     expect(response.status()).toBe(403);
+  });
+
+  test("anexa um PDF pelo clipe e lê o conteúdo", async ({ page }) => {
+    await page.goto("/");
+    await page.locator('input[type="file"]').setInputFiles({
+      name: "contrato e2e.pdf",
+      mimeType: "application/pdf",
+      buffer: Buffer.from(makePdf(["Clausula 1", "Multa de dez por cento"])),
+    });
+    await expect(page.getByTestId("input-attachment-preview")).toContainText(
+      "contrato e2e.pdf"
+    );
+    await expect(page.getByTestId("input-attachment-loader")).toBeHidden();
+    await send(
+      page,
+      '/tool workspaceReadPdf {"path":"documentos/contrato e2e.pdf","query":"multa de dez"}'
+    );
+    await expect(page.getByText("Resultado:")).toContainText('"page":2', {
+      timeout: 30_000,
+    });
+    await page.reload();
+    await expect(page.getByTestId("message-attachments")).toContainText(
+      "contrato e2e.pdf",
+      { timeout: 30_000 }
+    );
   });
 });

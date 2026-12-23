@@ -1,5 +1,9 @@
 [
   {
+    "folder": "documentos",
+    "index": ["."]
+  },
+  {
     "url": "https://github.com/ctresb/leis",
     "folder": "leis",
     "paths": [
@@ -17,6 +21,7 @@
   },
   {
     "url": "https://github.com/ReceitaFederal/calculadora-rtc-gerador-danfse",
-    "folder": "calculadora-rtc-gerador-danfse"
+    "folder": "calculadora-rtc-gerador-danfse",
+    "index": ["README.md", "docs"]
   }
 ]

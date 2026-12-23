@@ -132,7 +132,7 @@ async function readText(file: string) {
     throw new Error("Arquivo grande demais (limite de 1 MB)");
   }
   const buffer = await readFile(file);
-  if (buffer.includes(0)) {
+  if (buffer.includes(0) || buffer.subarray(0, 5).toString() === "%PDF-") {
     throw new Error("Arquivo binário");
   }
   return buffer.toString("utf8");

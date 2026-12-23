@@ -35,10 +35,23 @@ para manter o histórico; como convidado ele depende do cookie do navegador.
 | Repositórios | `local.repos.json`, depois `pnpm local:repos` |
 | Banco externo (Neon, Supabase) | `POSTGRES_URL` no `.env.local`; o Docker deixa de ser necessário |
 
-Em `local.repos.json`, `paths` baixa só algumas pastas e `index` diz quais arquivos `.md` entram na
-busca. Repositórios pequenos também podem ser clonados pelo chat: *"clone https://github.com/..."*.
+Em `local.repos.json`, `paths` baixa só algumas pastas e `index` diz quais arquivos `.md` e `.pdf`
+entram na busca. Repositórios pequenos também podem ser clonados pelo chat: *"clone https://github.com/..."*.
 `pnpm local:repos` não altera um repositório já baixado. Para mudar `paths` ou atualizar os textos,
 apague a pasta dele e rode de novo.
+
+## PDFs
+
+- **Anexar na conversa**: clique no clipe, escolha o PDF e pergunte. Ele fica em `documentos/` e não é
+  preciso Vercel Blob. Limite de 50 MB.
+- **Pasta `documentos`**: copie os PDFs para `chatbot-workspace/documentos` e peça *"leia
+  documentos/contrato.pdf"*. Vale também para PDFs dentro dos repositórios.
+- **Pesquisar em todos**: `pnpm local:repos documentos` inclui os PDFs dessa pasta na mesma busca das
+  leis, em segundos. Rode de novo quando adicionar arquivos.
+
+O chat cita a página. PDF **escaneado** (só imagem) não tem texto: o chat avisa, e é preciso passar
+OCR antes (por exemplo, com o OCRmyPDF). Tabelas perdem o alinhamento, então confira valores no
+original. PDF com senha precisa ser salvo sem senha.
 
 ## Repositórios configurados
 
@@ -50,7 +63,8 @@ decretos, medidas provisórias, portarias e normas estaduais e municipais.
 > ⚠️ **Confira sempre a fonte oficial.** O acervo é uma conversão automática e nem todo texto está
 > completo ou atualizado. A LC 214/2025 (IBS/CBS) contém apenas a republicação das partes vetadas,
 > não a lei inteira, e outras 21 normas trazem a mesma frase de republicação. O texto integral está
-> em https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp214.htm
+> em https://www.planalto.gov.br/ccivil_03/leis/lcp/lcp214.htm: salve a página como PDF em
+> `documentos` e rode `pnpm local:repos documentos` para incluí-la na busca.
 
 **`ReceitaFederal/calculadora-rtc-gerador-danfse`**: serviço em Go que gera o PDF do DANFSe a partir
 do XML da NFS-e. Para executá-lo instale o Go na versão indicada no README dele.
@@ -73,7 +87,7 @@ Os dois leem os mesmos arquivos, então o que o chat grava aparece no editor.
 ## Limitações
 
 - Modelos de raciocínio ("Reasoning" no seletor) não usam ferramentas: escolha outro modelo.
-- Anexar imagens exige `BLOB_READ_WRITE_TOKEN` (Vercel Blob).
+- Anexar imagens (JPEG/PNG) exige `BLOB_READ_WRITE_TOKEN` (Vercel Blob).
 - Comandos que não terminam (servidores) são encerrados no tempo limite.
 
 ## Testes

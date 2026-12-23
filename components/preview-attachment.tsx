@@ -19,6 +19,7 @@ export const PreviewAttachment = ({
     <div
       className="group relative size-16 overflow-hidden rounded-lg border bg-muted"
       data-testid="input-attachment-preview"
+      title={name}
     >
       {contentType?.startsWith("image") ? (
         <Image
@@ -30,7 +31,7 @@ export const PreviewAttachment = ({
         />
       ) : (
         <div className="flex size-full items-center justify-center text-muted-foreground text-xs">
-          File
+          {contentType === "application/pdf" ? "PDF" : "File"}
         </div>
       )}
 
@@ -55,7 +56,7 @@ export const PreviewAttachment = ({
       )}
 
       <div className="absolute inset-x-0 bottom-0 truncate bg-linear-to-t from-black/80 to-transparent px-1 py-0.5 text-[10px] text-white">
-        {name}
+        {name?.split("/").at(-1)}
       </div>
     </div>
   );

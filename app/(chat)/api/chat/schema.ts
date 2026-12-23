@@ -16,7 +16,17 @@ const filePartSchema = z.object({
   url: z.string().url(),
 });
 
-const partSchema = z.union([textPartSchema, filePartSchema]);
+// PDF anexado no modo local: já está salvo na pasta de trabalho.
+const localPdfPartSchema = z.object({
+  type: z.enum(["file"]),
+  mediaType: z.enum(["application/pdf"]),
+  name: z.string().min(1).max(200),
+  url: z.string().startsWith("workspace:").max(1000),
+});
+
+const partSchema = isLocalMode()
+  ? z.union([textPartSchema, filePartSchema, localPdfPartSchema])
+  : z.union([textPartSchema, filePartSchema]);
 
 const userMessageSchema = z.object({
   id: z.string().uuid(),

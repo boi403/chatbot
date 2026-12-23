@@ -77,7 +77,7 @@ const workspace = path.resolve(
   ROOT,
   env.LOCAL_WORKSPACE_DIR || "../chatbot-workspace"
 );
-mkdirSync(workspace, { recursive: true });
+mkdirSync(path.join(workspace, "documentos"), { recursive: true });
 const instructions = path.join(workspace, "INSTRUCOES.md");
 if (!existsSync(instructions)) {
   writeFileSync(
@@ -105,7 +105,11 @@ if (REPOS_MODE) {
   process.env.LOCAL_WORKSPACE_DIR = workspace;
   run(
     process.execPath,
-    [require.resolve("tsx/cli"), "scripts/local-repos.ts"],
+    [
+      require.resolve("tsx/cli"),
+      "scripts/local-repos.ts",
+      ...process.argv.slice(3),
+    ],
     "Não consegui preparar os repositórios (veja o erro acima)."
   );
   process.exit(0);

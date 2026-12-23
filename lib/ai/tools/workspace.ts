@@ -1,6 +1,7 @@
 import { tool } from "ai";
 import { z } from "zod";
 import { searchKnowledge } from "@/lib/local/knowledge";
+import { readPdf, searchPdf } from "@/lib/local/pdf";
 import {
   cloneRepository,
   editTextFile,
@@ -14,6 +15,7 @@ import {
 export const workspaceToolNames = [
   "workspaceList",
   "workspaceRead",
+  "workspaceReadPdf",
   "workspaceSearch",
   "workspaceKnowledge",
   "workspaceWrite",
@@ -61,7 +63,8 @@ export const workspaceTools = ({
     }),
 
     workspaceRead: tool({
-      description: "Lê um arquivo de texto da pasta de trabalho.",
+      description:
+        "Lê um arquivo de texto da pasta de trabalho. Para PDF use workspaceReadPdf.",
       inputSchema: z.object({
         path: relativePath,
         startLine: z.number().int().min(1).default(1),
@@ -69,6 +72,26 @@ export const workspaceTools = ({
       }),
       execute: ({ path, startLine, maxLines }) =>
         guarded(() => readTextFile(root, path, startLine, maxLines)),
+    }),
+
+    workspaceReadPdf: tool({
+      description:
+        "Lê o texto de um PDF da pasta de trabalho, por páginas. Com query, devolve só as páginas que contêm a expressão exata: use em PDFs longos e depois leia as páginas encontradas.",
+      inputSchema: z.object({
+        path: relativePath.describe("Caminho do PDF, ex.: documentos/lei.pdf"),
+        startPage: z.number().int().min(1).default(1),
+        maxPages: z.number().int().min(1).max(30).default(10),
+        query: z.string().min(2).max(200).optional(),
+      }),
+      execute: ({ path, startPage, maxPages, query }) =>
+        guarded<
+          | Awaited<ReturnType<typeof readPdf>>
+          | Awaited<ReturnType<typeof searchPdf>>
+        >(() =>
+          query
+            ? searchPdf(root, path, query)
+            : readPdf(root, path, startPage, maxPages)
+        ),
     }),
 
     workspaceSearch: tool({
@@ -86,7 +109,7 @@ export const workspaceTools = ({
 
     workspaceKnowledge: tool({
       description:
-        "Busca por relevância no acervo indexado (Constituição, leis federais, jurisprudência, instruções normativas da Receita). Todos os termos precisam aparecer no trecho: use de 2 a 5 palavras do vocabulário legal, com acentos, e o número da norma com ponto quando souber. Ex.: 'Lei 8.078 desistir contrato', 'Lei 10.406 prescreve reparação civil'. Aspas procuram a expressão exata. Refaça com outros termos se o resultado não responder.",
+        "Busca por relevância no acervo indexado (Constituição, leis federais, jurisprudência, instruções normativas da Receita e PDFs da pasta documentos). Todos os termos precisam aparecer no trecho: use de 2 a 5 palavras do vocabulário legal, com acentos, e o número da norma com ponto quando souber. Ex.: 'Lei 8.078 desistir contrato', 'Lei 10.406 prescreve reparação civil'. Aspas procuram a expressão exata. Refaça com outros termos se o resultado não responder.",
       inputSchema: z.object({
         query: z.string().min(2).max(300),
         repo: z
