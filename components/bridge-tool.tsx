@@ -10,6 +10,10 @@ import {
   ToolInput,
   ToolOutput,
 } from "./elements/tool";
+import {
+  isWorkspaceToolType,
+  WorkspaceToolInput,
+} from "./workspace-tool-input";
 
 /** Mantido em sincronia com bridgeToolNames (lib/ai/tools/bridge.ts). */
 const BRIDGE_TOOL_TYPES = new Set([
@@ -25,10 +29,14 @@ const LABELS: Record<string, string> = {
   "tool-whatsappSendMessage": "Enviar mensagem no WhatsApp",
   "tool-runAgentJob": "Executar job no computador conectado",
   "tool-createAutomation": "Criar automação",
+  "tool-workspaceWrite": "Gravar arquivos na sua máquina",
+  "tool-workspaceEdit": "Alterar arquivo na sua máquina",
+  "tool-workspaceClone": "Clonar repositório na sua máquina",
+  "tool-workspaceRun": "Executar comando na sua máquina",
 };
 
 export function isBridgeToolPart(part: { type: string }): part is ToolUIPart {
-  return BRIDGE_TOOL_TYPES.has(part.type);
+  return BRIDGE_TOOL_TYPES.has(part.type) || isWorkspaceToolType(part.type);
 }
 
 export function BridgeToolPart({
@@ -56,7 +64,11 @@ export function BridgeToolPart({
           {LABELS[type] && state === "approval-requested" && (
             <div className="px-4 pt-3 font-medium text-sm">{LABELS[type]}?</div>
           )}
-          {state !== "output-available" && <ToolInput input={part.input} />}
+          {isWorkspaceToolType(type) ? (
+            <WorkspaceToolInput input={part.input} />
+          ) : (
+            state !== "output-available" && <ToolInput input={part.input} />
+          )}
           {denied && (
             <div className="px-4 py-3 text-muted-foreground text-sm">
               Ação negada pelo usuário.

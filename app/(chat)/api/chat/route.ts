@@ -19,6 +19,7 @@ import { createDocument } from "@/lib/ai/tools/create-document";
 import { getWeather } from "@/lib/ai/tools/get-weather";
 import { requestSuggestions } from "@/lib/ai/tools/request-suggestions";
 import { updateDocument } from "@/lib/ai/tools/update-document";
+import { workspaceToolNames, workspaceTools } from "@/lib/ai/tools/workspace";
 import { isBotRequest } from "@/lib/bot-protection";
 import { isProductionEnvironment } from "@/lib/constants";
 import {
@@ -34,6 +35,12 @@ import {
 } from "@/lib/db/queries";
 import type { DBMessage } from "@/lib/db/schema";
 import { ChatbotError } from "@/lib/errors";
+import {
+  getWorkspaceRoot,
+  isLocalMode,
+  isTrustedLocalRequest,
+} from "@/lib/local/mode";
+import { readInstructions } from "@/lib/local/workspace";
 import { checkIpRateLimit } from "@/lib/ratelimit";
 import type { ChatMessage } from "@/lib/types";
 import { convertToUIMessages, generateUUID } from "@/lib/utils";
@@ -80,6 +87,11 @@ export async function POST(request: Request) {
       return new ChatbotError("bad_request:api").toResponse();
     }
 
+    const localMode = isLocalMode();
+    if (localMode && !isTrustedLocalRequest(request)) {
+      return new ChatbotError("forbidden:chat").toResponse();
+    }
+
     await checkIpRateLimit(ipAddress(request));
 
     const userType: UserType = session.user.type;
@@ -89,7 +101,10 @@ export async function POST(request: Request) {
       differenceInHours: 1,
     });
 
-    if (messageCount > entitlementsByUserType[userType].maxMessagesPerHour) {
+    if (
+      !localMode &&
+      messageCount > entitlementsByUserType[userType].maxMessagesPerHour
+    ) {
       return new ChatbotError("rate_limit:chat").toResponse();
     }
 
@@ -151,6 +166,15 @@ export async function POST(request: Request) {
 
     const modelMessages = await convertToModelMessages(uiMessages);
 
+    const workspaceRoot = getWorkspaceRoot();
+    const localContext = localMode
+      ? {
+          root: workspaceRoot,
+          platform: process.platform,
+          instructions: await readInstructions(workspaceRoot),
+        }
+      : undefined;
+
     const stream = createUIMessageStream({
       originalMessages: isToolApprovalFlow ? uiMessages : undefined,
       execute: async ({ writer: dataStream }) => {
@@ -160,9 +184,10 @@ export async function POST(request: Request) {
             selectedChatModel,
             requestHints,
             bridgeEnabled: session.user.type === "regular",
+            local: localContext,
           }),
           messages: modelMessages,
-          stopWhen: stepCountIs(8),
+          stopWhen: stepCountIs(localMode ? 30 : 8),
           experimental_activeTools: isReasoningModel
             ? []
             : [
@@ -171,6 +196,7 @@ export async function POST(request: Request) {
                 "updateDocument",
                 "requestSuggestions",
                 ...(session.user.type === "regular" ? bridgeToolNames : []),
+                ...(localMode ? workspaceToolNames : []),
               ],
           providerOptions: isReasoningModel
             ? {
@@ -185,6 +211,7 @@ export async function POST(request: Request) {
             updateDocument: updateDocument({ session, dataStream }),
             requestSuggestions: requestSuggestions({ session, dataStream }),
             ...bridgeTools({ session }),
+            ...workspaceTools({ root: workspaceRoot, enabled: localMode }),
           },
           experimental_telemetry: {
             isEnabled: isProductionEnvironment,
@@ -205,9 +232,12 @@ export async function POST(request: Request) {
       generateId: generateUUID,
       onFinish: async ({ messages: finishedMessages }) => {
         if (isToolApprovalFlow) {
+          // Compara com o banco: após uma ação negada, o cliente envia a
+          // conversa inteira, incluindo mensagens novas ainda não salvas.
+          const savedMessages = await getMessagesByChatId({ id });
+          const savedIds = new Set(savedMessages.map((m) => m.id));
           for (const finishedMsg of finishedMessages) {
-            const existingMsg = uiMessages.find((m) => m.id === finishedMsg.id);
-            if (existingMsg) {
+            if (savedIds.has(finishedMsg.id)) {
               await updateMessage({
                 id: finishedMsg.id,
                 parts: finishedMsg.parts,

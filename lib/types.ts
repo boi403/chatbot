@@ -6,6 +6,7 @@ import type { createDocument } from "./ai/tools/create-document";
 import type { getWeather } from "./ai/tools/get-weather";
 import type { requestSuggestions } from "./ai/tools/request-suggestions";
 import type { updateDocument } from "./ai/tools/update-document";
+import type { workspaceTools } from "./ai/tools/workspace";
 import type { Suggestion } from "./db/schema";
 
 export type DataPart = { type: "append-message"; message: string };
@@ -28,12 +29,18 @@ type BridgeUITools = {
   [K in keyof BridgeToolSet]: InferUITool<BridgeToolSet[K]>;
 };
 
-export type ChatTools = BridgeUITools & {
-  getWeather: weatherTool;
-  createDocument: createDocumentTool;
-  updateDocument: updateDocumentTool;
-  requestSuggestions: requestSuggestionsTool;
+type WorkspaceToolSet = ReturnType<typeof workspaceTools>;
+type WorkspaceUITools = {
+  [K in keyof WorkspaceToolSet]: InferUITool<WorkspaceToolSet[K]>;
 };
+
+export type ChatTools = BridgeUITools &
+  WorkspaceUITools & {
+    getWeather: weatherTool;
+    createDocument: createDocumentTool;
+    updateDocument: updateDocumentTool;
+    requestSuggestions: requestSuggestionsTool;
+  };
 
 export type CustomUIDataTypes = {
   textDelta: string;

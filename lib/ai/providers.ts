@@ -29,7 +29,10 @@ export const myProvider = isTestEnvironment
 
 export function getLanguageModel(modelId: string) {
   if (isTestEnvironment && myProvider) {
-    return myProvider.languageModel(modelId);
+    // A interface envia IDs reais; o provider de teste só conhece os falsos.
+    return myProvider.languageModel(
+      modelId.endsWith("-thinking") ? "chat-model-reasoning" : "chat-model"
+    );
   }
 
   const isReasoningModel =

@@ -4,6 +4,8 @@
   "private": true,
   "scripts": {
     "dev": "next dev --turbo",
+    "local": "node scripts/local.mjs",
+    "local:repos": "node scripts/local.mjs repos",
     "build": "tsx lib/db/migrate && next build",
     "start": "next start",
     "lint": "ultracite check",
@@ -15,6 +17,7 @@
     "db:pull": "drizzle-kit pull",
     "db:check": "drizzle-kit check",
     "db:up": "drizzle-kit up",
+    "test:unit": "tsx --test tests/unit/workspace.test.ts tests/unit/knowledge.test.ts",
     "test": "export PLAYWRIGHT=True && pnpm exec playwright test"
   },
   "dependencies": {

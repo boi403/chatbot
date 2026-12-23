@@ -1,0 +1,22 @@
+[
+  {
+    "url": "https://github.com/ctresb/leis",
+    "folder": "leis",
+    "paths": [
+      "/README.md",
+      "/COBERTURA.md",
+      "/constituicao.md",
+      "/federal/leis-ordinarias/",
+      "/federal/leis-complementares/",
+      "/federal/emendas-constitucionais/",
+      "/federal/decretos-lei/",
+      "/jurisprudencia/",
+      "/reguladores/rfb/instrucoes-normativas/"
+    ],
+    "index": ["constituicao.md", "federal", "jurisprudencia", "reguladores"]
+  },
+  {
+    "url": "https://github.com/ReceitaFederal/calculadora-rtc-gerador-danfse",
+    "folder": "calculadora-rtc-gerador-danfse"
+  }
+]

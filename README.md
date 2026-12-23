@@ -42,6 +42,11 @@ conectam computadores (Windows/Linux) e geração de código que pode ser gravad
 Painel em `/bridge`. Documentação completa: [docs/BRIDGE.md](docs/BRIDGE.md).
 Deploy em VPS (Docker + HTTPS automático): [docs/DEPLOY-VPS.md](docs/DEPLOY-VPS.md).
 
+## Chat pessoal na sua máquina
+
+`pnpm local` sobe o chat no seu computador com acesso a uma pasta de trabalho: consulta repositórios
+Git, cria arquivos e executa comandos com a sua aprovação. Guia: [docs/LOCAL.md](docs/LOCAL.md).
+
 ## Model Providers
 
 This template uses the [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) to access multiple AI models through a unified interface. The default model is [OpenAI](https://openai.com) GPT-4.1 Mini, with support for Anthropic, Google, and xAI models.

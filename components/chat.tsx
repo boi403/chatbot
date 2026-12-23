@@ -92,6 +92,13 @@ export function Chat({
     generateId: generateUUID,
     sendAutomaticallyWhen: ({ messages: currentMessages }) => {
       const lastMessage = currentMessages.at(-1);
+      // Com várias ações pendentes, só continua depois de todas respondidas.
+      const hasPendingApproval = lastMessage?.parts?.some(
+        (part) => "state" in part && part.state === "approval-requested"
+      );
+      if (hasPendingApproval) {
+        return false;
+      }
       const shouldContinue =
         lastMessage?.parts?.some(
           (part) =>

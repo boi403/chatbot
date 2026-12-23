@@ -28,6 +28,30 @@ function getResponseForPrompt(prompt: unknown): string {
   return mockResponses.default;
 }
 
+type MockPrompt = {
+  role: string;
+  content: string | { type: string; text?: string; output?: unknown }[];
+}[];
+
+const TOOL_COMMAND_REGEX = /^\/tool (\w+) (\{.*\})$/s;
+
+/**
+ * Nos testes, a mensagem `/tool <nome> <json>` faz o modelo chamar a
+ * ferramenta; depois do resultado, ele responde "Resultado: ...".
+ */
+function getScriptedParts(prompt: MockPrompt) {
+  const last = prompt.at(-1);
+  if (!last || typeof last.content === "string") {
+    return null;
+  }
+  if (last.role === "tool") {
+    const outputs = last.content.map((part) => part.output);
+    return { text: `Resultado: ${JSON.stringify(outputs)}` };
+  }
+  const command = TOOL_COMMAND_REGEX.exec(last.content[0]?.text ?? "");
+  return command ? { toolName: command[1], input: command[2] } : null;
+}
+
 const createMockModel = (): LanguageModel => {
   return {
     specificationVersion: "v3",
@@ -41,8 +65,29 @@ const createMockModel = (): LanguageModel => {
       content: [{ type: "text", text: getResponseForPrompt(prompt) }],
       warnings: [],
     }),
-    doStream: ({ prompt }: { prompt: unknown }) => {
-      const response = getResponseForPrompt(prompt);
+    doStream: ({ prompt }: { prompt: MockPrompt }) => {
+      const scripted = getScriptedParts(prompt);
+      if (scripted?.toolName) {
+        return {
+          stream: new ReadableStream({
+            start(controller) {
+              controller.enqueue({
+                type: "tool-call",
+                toolCallId: crypto.randomUUID(),
+                toolName: scripted.toolName,
+                input: scripted.input,
+              });
+              controller.enqueue({
+                type: "finish",
+                finishReason: { unified: "tool-calls", raw: "tool-calls" },
+                usage: mockUsage,
+              });
+              controller.close();
+            },
+          }),
+        };
+      }
+      const response = scripted?.text ?? getResponseForPrompt(prompt);
       const words = response.split(" ");
 
       return {

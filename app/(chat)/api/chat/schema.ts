@@ -1,8 +1,12 @@
 import { z } from "zod";
+import { isLocalMode } from "@/lib/local/mode";
+
+// No modo local é comum colar arquivos e logs inteiros na conversa.
+const MAX_TEXT_LENGTH = isLocalMode() ? 100_000 : 2000;
 
 const textPartSchema = z.object({
   type: z.enum(["text"]),
-  text: z.string().min(1).max(2000),
+  text: z.string().min(1).max(MAX_TEXT_LENGTH),
 });
 
 const filePartSchema = z.object({
